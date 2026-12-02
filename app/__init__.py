@@ -14,7 +14,7 @@ def create_app(test_config=None):
     )
     if test_config:
         app.config.update(test_config)
-    os.makedirs(app.instance_path, exist_ok=True)
+       os.makedirs(os.path.dirname(app.config["DATABASE"]), exist_ok=True)
 
     from . import auth, db, views
 
