@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Тақта{% endblock %}
+{% block content %}
+<h1>Тапсырыстар тақтасы</h1>
+<p class="sub">Белсенді: {{ active }} · Бүгін берілді: {{ columns[3][2]|length }}
+  {% if late %} · <b style="color:var(--bad)">Мерзімі өтті: {{ late }}</b>{% endif %}</p>
+<form class="tools noprint" method="get">
+  <input name="q" value="{{ q }}" placeholder="Іздеу: аты, телефон, тауар, OF-0001" aria-label="Іздеу">
+  <select name="pay" aria-label="Төлем сүзгісі" onchange="this.form.submit()">
+    <option value="all">Барлық төлем</option>
+    <option value="paid"{% if pay == 'paid' %} selected{% endif %}>Төленген</option>
+    <option value="unpaid"{% if pay == 'unpaid' %} selected{% endif %}>Төленбеген</option>
+  </select>
+  <button class="btn g">Іздеу</button>
+  <a class="btn" href="{{ url_for('views.new_order') }}">+ Жаңа тапсырыс</a>
+</form>
+<div class="board">
+{% for status, name, orders in columns %}
+  <section class="col" aria-label="{{ name }}">
+    <h2>{{ name }}<span>{{ orders|length }}</span></h2>
+    {% for o in orders %}
+    <article class="o{% if o.late %} late{% endif %}">
+      <div class="t"><span>{{ o.id|oid }} · {{ o.channel }}</span><span>{% if o.pickup %}алу {{ o.pickup }}{% else %}{{ o.created_at[11:16] }}{% endif %}</span></div>
+      <div class="n">{{ o.client }}</div>
+      <div class="i">{% for i in o['items'] %}{{ i.name }}{% if i.qty > 1 %} ×{{ i.qty }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</div>
+      {% if o.note %}<div class="note">{{ o.note }}</div>{% endif %}
+      <div class="t" style="margin-top:6px">
+        <span class="tag {{ 'ok' if o.paid else 'no' }}">{{ 'Төленді' if o.paid else 'Төленбеген' }}</span>
+        <span class="sum">{{ o.total|money }}</span>
+      </div>
+      <div class="a noprint">
+        {% if status != 'new' %}
+        <form method="post" action="{{ url_for('views.move', order_id=o.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="dir" value="prev"><button class="btn g s" aria-label="Артқа қайтару">←</button></form>
+        {% endif %}
+        {% if status != 'done' %}
+        <form method="post" action="{{ url_for('views.move', order_id=o.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="dir" value="next"><button class="btn s">{{ columns[flow.index(status) + 1][1] }} →</button></form>
+        {% endif %}
+        <form method="post" action="{{ url_for('views.pay', order_id=o.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn g s">{{ 'Төлемді алу' if o.paid else 'Төленді' }}</button></form>
+        {% if can('manager') and status != 'done' %}
+        <form method="post" action="{{ url_for('views.cancel', order_id=o.id) }}" onsubmit="return confirm('{{ o.id|oid }} тапсырысынан бас тарту?')"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn r s">Бас тарту</button></form>
+        {% endif %}
+      </div>
+    </article>
+    {% else %}
+    <div class="empty">Бос</div>
+    {% endfor %}
+  </section>
+{% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Жаңа тапсырыс{% endblock %}
+{% block content %}
+<h1>Жаңа тапсырыс</h1>
+<p class="sub">Клиент хабарламасын қойыңыз — AI-көмекші өрістерді толтырады. Оператор тексеріп, сақтайды.</p>
+<form method="post" class="grid2">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <div class="panel ai">
+    <label for="msg">Клиент хабарламасы (WhatsApp / Instagram)</label>
+    <textarea id="msg" name="message" placeholder="Мысалы: Сәлем, 2 латте мен круассан, 15:00-де аламын, Айгерім">{{ form.message }}</textarea>
+    <p><button class="btn" name="action" value="parse">AI: талдау</button></p>
+    <p class="note">Ереже негізіндегі baseline: тауар, саны, уақыт, телефон, аты. Мәтін серверден шықпайды. Нәтижені әрқашан адам растайды.</p>
+  </div>
+  <div class="panel">
+    <div class="f2">
+      <div><label for="fn">Клиент аты</label><input id="fn" name="name" value="{{ form.name }}" maxlength="80"></div>
+      <div><label for="fp">Телефон</label><input id="fp" name="phone" inputmode="tel" value="{{ form.phone }}" placeholder="+7 7xx xxx xx xx"></div>
+      <div><label for="fc">Арна</label><select id="fc" name="channel">{% for c in channels %}<option{% if c == form.channel %} selected{% endif %}>{{ c }}</option>{% endfor %}</select></div>
+      <div><label for="ft">Алу уақыты</label><input id="ft" name="pickup" type="time" value="{{ form.pickup }}"></div>
+    </div>
+    <label>Тауарлар</label>
+    {% for r in rows %}
+    <div class="it">
+      <select name="product_id" aria-label="Тауар {{ loop.index }}">
+        <option value="">—</option>
+        {% for p in products %}<option value="{{ p.id }}"{% if r.product_id|string == p.id|string %} selected{% endif %}>{{ p.name }} — {{ p.price|money }}</option>{% endfor %}
+      </select>
+      <input name="qty" type="number" min="1" max="99" value="{{ r.qty }}" aria-label="Саны {{ loop.index }}">
+    </div>
+    {% endfor %}
+    <label class="check"><input type="checkbox" name="paid" value="1"{% if form.paid %} checked{% endif %}> Төленді</label>
+    <label for="fnote">Ескертпе</label><input id="fnote" name="note" value="{{ form.note }}" maxlength="500">
+    <p class="note">Сома каталогтағы баға бойынша серверде есептеледі.</p>
+    <div class="row"><button class="btn" name="action" value="save">Сақтау</button><a class="btn g" href="{{ url_for('views.new_order') }}">Тазарту</a></div>
+  </div>
+</form>
+{% endblock %}

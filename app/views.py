@@ -1,0 +1,405 @@
+import csv
+import io
+import re
+import time
+from datetime import date, datetime
+
+from flask import Blueprint, Response, abort, flash, g, jsonify, redirect, render_template, request, url_for
+
+from .auth import role_required
+from .db import audit, get_db, now
+from .parser import parse_message
+
+bp = Blueprint("views", __name__)
+
+STATUSES = [("new", "Жаңа"), ("cooking", "Дайындалуда"), ("ready", "Дайын"), ("done", "Берілді")]
+STATUS_NAMES = dict(STATUSES) | {"cancelled": "Бас тартылды"}
+FLOW = [s for s, _ in STATUSES]
+CHANNELS = ["WhatsApp", "Instagram", "Телефон", "Келіп берді"]
+ITEM_ROWS = 6
+
+
+@bp.app_template_filter("money")
+def money(value):
+    return f"{int(value):,}".replace(",", " ") + " ₸"
+
+
+@bp.app_template_filter("oid")
+def oid(value):
+    return f"OF-{int(value):04d}"
+
+
+def orders_with_items(where, args=()):
+    db = get_db()
+    rows = db.execute(
+        f"SELECT o.*, c.name AS client, c.phone FROM orders o JOIN clients c ON c.id = o.client_id "
+        f"WHERE {where} ORDER BY o.created_at",
+        args,
+    ).fetchall()
+    items = {}
+    if rows:
+        marks = ",".join("?" * len(rows))
+        for it in db.execute(f"SELECT * FROM order_items WHERE order_id IN ({marks})", [r["id"] for r in rows]):
+            items.setdefault(it["order_id"], []).append(dict(it))
+    return [dict(r, items=items.get(r["id"], [])) for r in rows]
+
+
+def is_late(o, today, hhmm):
+    # a pickup earlier than the order time means tomorrow, so it is not late
+    return (
+        o["status"] not in ("done", "cancelled")
+        and bool(o["pickup"])
+        and o["created_at"][:10] == today
+        and o["pickup"] >= o["created_at"][11:16]
+        and o["pickup"] < hhmm
+    )
+
+
+@bp.route("/health")
+def health():
+    get_db().execute("SELECT 1")
+    return {"status": "ok"}
+
+
+@bp.route("/")
+@role_required("operator")
+def board():
+    today, hhmm = date.today().isoformat(), datetime.now().strftime("%H:%M")
+    q = request.args.get("q", "").strip().lower()
+    pay = request.args.get("pay", "all")
+    orders = orders_with_items("o.status != 'cancelled' AND (o.status != 'done' OR date(o.created_at) = ?)", (today,))
+    if q:
+        orders = [
+            o
+            for o in orders
+            if q in " ".join([oid(o["id"]), o["client"], o["phone"] or "", *(i["name"] for i in o["items"])]).lower()
+        ]
+    if pay in ("paid", "unpaid"):
+        orders = [o for o in orders if bool(o["paid"]) == (pay == "paid")]
+    for o in orders:
+        o["late"] = is_late(o, today, hhmm)
+    columns = [
+        (s, name, sorted((o for o in orders if o["status"] == s), key=lambda o: o["pickup"] or "99"))
+        for s, name in STATUSES
+    ]
+    return render_template(
+        "board.html",
+        columns=columns,
+        q=q,
+        pay=pay,
+        active=sum(o["status"] != "done" for o in orders),
+        late=sum(o["late"] for o in orders),
+        flow=FLOW,
+    )
+
+
+def empty_form():
+    return {
+        "name": "",
+        "phone": "",
+        "channel": CHANNELS[0],
+        "pickup": "",
+        "paid": False,
+        "note": "",
+        "message": "",
+        "items": [],
+    }
+
+
+@bp.route("/orders/new", methods=("GET", "POST"))
+@role_required("operator")
+def new_order():
+    db = get_db()
+    products = db.execute("SELECT * FROM products WHERE active = 1 ORDER BY id").fetchall()
+    form = empty_form()
+    if request.method == "POST":
+        f = request.form
+        form.update(
+            name=f.get("name", "").strip(),
+            phone=f.get("phone", "").strip(),
+            channel=f.get("channel", ""),
+            pickup=f.get("pickup", "").strip(),
+            paid=bool(f.get("paid")),
+            note=f.get("note", "").strip()[:500],
+            message=f.get("message", ""),
+            items=[
+                {"product_id": p, "qty": q}
+                for p, q in zip(f.getlist("product_id"), f.getlist("qty"), strict=False)
+                if p
+            ],
+        )
+        if f.get("action") == "parse":
+            draft = parse_message(form["message"], products)
+            form.update({k: v for k, v in draft.items() if v})
+            found = len(draft["items"])
+            flash(
+                f"AI: {found} тауар табылды. Тексеріп, «Сақтау» басыңыз."
+                if found
+                else "AI: тауар табылмады, қолмен толтырыңыз."
+            )
+            audit("ai_parse", f"items={found}")
+            db.commit()
+        else:
+            errors, order_id = save_order(form, {p["id"]: p for p in products})
+            if not errors:
+                flash(f"{oid(order_id)} тапсырысы сақталды.")
+                return redirect(url_for("views.board"))
+            for e in errors:
+                flash(e)
+    rows = (form["items"] + [{"product_id": "", "qty": 1}] * ITEM_ROWS)[:ITEM_ROWS]
+    return render_template("order_form.html", form=form, rows=rows, products=products, channels=CHANNELS)
+
+
+def save_order(form, products):
+    errors, items = [], []
+    for it in form["items"]:
+        try:
+            p, qty = products[int(it["product_id"])], int(it["qty"])
+        except (KeyError, ValueError, TypeError):
+            errors.append("Тауар табылмады немесе саны қате.")
+            continue
+        if not 1 <= qty <= 99:
+            errors.append(f"{p['name']}: саны 1–99 аралығында болуы керек.")
+            continue
+        items.append((p, qty))
+    if not items:
+        errors.append("Кемінде бір тауар қосыңыз.")
+    phone = ""
+    if form["phone"]:
+        digits = re.sub(r"\D", "", form["phone"])
+        if len(digits) != 11 or digits[0] not in "78":
+            errors.append("Телефон форматы: +7 7xx xxx xx xx.")
+        phone = "+7" + digits[1:]
+    if not form["name"] and not phone:
+        errors.append("Клиенттің аты немесе телефоны керек.")
+    if form["pickup"] and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", form["pickup"]):
+        errors.append("Алу уақыты СС:ММ форматында болуы керек.")
+    if form["channel"] not in CHANNELS:
+        errors.append("Арна қате.")
+    if errors:
+        return errors, None
+
+    db = get_db()
+    client = (
+        db.execute("SELECT * FROM clients WHERE phone = ?", (phone,)).fetchone()
+        if phone
+        else db.execute("SELECT * FROM clients WHERE phone IS NULL AND name = ?", (form["name"],)).fetchone()
+    )
+    if client:
+        client_id = client["id"]
+        if form["name"] and form["name"] != client["name"]:
+            db.execute("UPDATE clients SET name = ? WHERE id = ?", (form["name"], client_id))
+    else:
+        client_id = db.execute(
+            "INSERT INTO clients (name, phone, created_at) VALUES (?, ?, ?)",
+            (form["name"] or phone, phone or None, now()),
+        ).lastrowid
+    # total is computed from catalog prices on the server, never taken from the form
+    total = sum(p["price"] * q for p, q in items)
+    order_id = db.execute(
+        "INSERT INTO orders (client_id, channel, pickup, paid, total, note, created_at, created_by)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            client_id,
+            form["channel"],
+            form["pickup"] or None,
+            int(form["paid"]),
+            total,
+            form["note"],
+            now(),
+            g.user["username"],
+        ),
+    ).lastrowid
+    db.executemany(
+        "INSERT INTO order_items (order_id, product_id, name, price, qty) VALUES (?, ?, ?, ?, ?)",
+        [(order_id, p["id"], p["name"], p["price"], q) for p, q in items],
+    )
+    audit("order_create", f"{oid(order_id)} total={total}")
+    db.commit()
+    return [], order_id
+
+
+def get_order(order_id):
+    o = get_db().execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+    if o is None:
+        abort(404)
+    return o
+
+
+@bp.route("/orders/<int:order_id>/move", methods=("POST",))
+@role_required("operator")
+def move(order_id):
+    o = get_order(order_id)
+    step = 1 if request.form.get("dir") == "next" else -1
+    if o["status"] in FLOW and 0 <= FLOW.index(o["status"]) + step < len(FLOW):
+        new = FLOW[FLOW.index(o["status"]) + step]
+        get_db().execute("UPDATE orders SET status = ? WHERE id = ?", (new, order_id))
+        audit("order_status", f"{oid(order_id)} {o['status']}→{new}")
+        get_db().commit()
+    return redirect(url_for("views.board", q=request.form.get("q") or None))
+
+
+@bp.route("/orders/<int:order_id>/pay", methods=("POST",))
+@role_required("operator")
+def pay(order_id):
+    o = get_order(order_id)
+    get_db().execute("UPDATE orders SET paid = ? WHERE id = ?", (int(not o["paid"]), order_id))
+    audit("order_paid" if not o["paid"] else "order_unpaid", oid(order_id))
+    get_db().commit()
+    return redirect(url_for("views.board"))
+
+
+@bp.route("/orders/<int:order_id>/cancel", methods=("POST",))
+@role_required("manager")
+def cancel(order_id):
+    get_order(order_id)
+    get_db().execute("UPDATE orders SET status = 'cancelled' WHERE id = ?", (order_id,))
+    audit("order_cancel", oid(order_id))
+    get_db().commit()
+    flash(f"{oid(order_id)} тапсырысынан бас тартылды.")
+    return redirect(url_for("views.board"))
+
+
+@bp.route("/clients")
+@role_required("manager")
+def clients():
+    rows = (
+        get_db()
+        .execute(
+            "SELECT c.*, COUNT(o.id) AS n, COALESCE(SUM(o.total), 0) AS total, MAX(o.created_at) AS last"
+            " FROM clients c LEFT JOIN orders o ON o.client_id = c.id AND o.status != 'cancelled'"
+            " GROUP BY c.id ORDER BY total DESC"
+        )
+        .fetchall()
+    )
+    return render_template("clients.html", clients=rows)
+
+
+@bp.route("/clients/<int:client_id>")
+@role_required("manager")
+def client(client_id):
+    c = get_db().execute("SELECT * FROM clients WHERE id = ?", (client_id,)).fetchone()
+    if c is None:
+        abort(404)
+    orders = orders_with_items("o.client_id = ?", (client_id,))[::-1]
+    return render_template("client.html", client=c, orders=orders, names=STATUS_NAMES)
+
+
+@bp.route("/catalog", methods=("GET", "POST"))
+@role_required("manager")
+def catalog():
+    db = get_db()
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        aliases = request.form.get("aliases", "").strip().lower()
+        try:
+            price = int(request.form.get("price", ""))
+        except ValueError:
+            price = -1
+        pid = request.form.get("id")
+        if not name or price < 0:
+            flash("Атауы мен бағасын дұрыс толтырыңыз.")
+        elif pid:
+            db.execute(
+                "UPDATE products SET name = ?, price = ?, aliases = ?, active = ? WHERE id = ?",
+                (name, price, aliases, int(bool(request.form.get("active"))), pid),
+            )
+            audit("product_update", f"{pid} {name} {price}")
+        else:
+            db.execute("INSERT INTO products (name, price, aliases) VALUES (?, ?, ?)", (name, price, aliases))
+            audit("product_create", f"{name} {price}")
+        db.commit()
+        return redirect(url_for("views.catalog"))
+    return render_template("catalog.html", products=db.execute("SELECT * FROM products ORDER BY id").fetchall())
+
+
+def build_report(day):
+    t0 = time.perf_counter()
+    orders = orders_with_items("date(o.created_at) = ? AND o.status != 'cancelled'", (day,))
+    products, channels = {}, {c: 0 for c in CHANNELS}
+    for o in orders:
+        channels[o["channel"]] = channels.get(o["channel"], 0) + 1
+        for i in o["items"]:
+            p = products.setdefault(i["name"], {"qty": 0, "sum": 0})
+            p["qty"] += i["qty"]
+            p["sum"] += i["qty"] * i["price"]
+    revenue = sum(o["total"] for o in orders)
+    paid = sum(o["total"] for o in orders if o["paid"])
+    return {
+        "orders": orders,
+        "count": len(orders),
+        "revenue": revenue,
+        "paid": paid,
+        "debt": revenue - paid,
+        "avg": revenue // len(orders) if orders else 0,
+        "done": sum(o["status"] == "done" for o in orders),
+        "products": sorted(products.items(), key=lambda kv: -kv[1]["sum"]),
+        "channels": channels,
+        "ms": (time.perf_counter() - t0) * 1000,
+    }
+
+
+def report_day():
+    day = request.args.get("date", date.today().isoformat())
+    try:
+        date.fromisoformat(day)
+    except ValueError:
+        abort(400)
+    return day
+
+
+@bp.route("/reports")
+@role_required("manager")
+def report():
+    day = report_day()
+    return render_template("report.html", r=build_report(day), day=day)
+
+
+@bp.route("/reports.csv")
+@role_required("manager")
+def report_csv():
+    day = report_day()
+    buf = io.StringIO()
+    w = csv.writer(buf, delimiter=";")
+    w.writerow(["ID", "Уақыт", "Клиент", "Телефон", "Арна", "Тауарлар", "Сома", "Төлем", "Мәртебе"])
+    for o in build_report(day)["orders"]:
+        w.writerow(
+            [
+                oid(o["id"]),
+                o["created_at"][11:16],
+                o["client"],
+                o["phone"] or "",
+                o["channel"],
+                ", ".join(f"{i['name']} x{i['qty']}" for i in o["items"]),
+                o["total"],
+                "Төленді" if o["paid"] else "Жоқ",
+                STATUS_NAMES[o["status"]],
+            ]
+        )
+    audit("report_export", day)
+    get_db().commit()
+    return Response(
+        "﻿" + buf.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=orderflow-{day}.csv"},
+    )
+
+
+@bp.route("/api/orders")
+@role_required("operator")
+def api_orders():
+    """JSON for scripts (e.g. the lab 13 daily summary)."""
+    day = report_day()
+    return jsonify(
+        [
+            {k: o[k] for k in ("id", "created_at", "client", "channel", "status", "paid", "total", "items")}
+            for o in orders_with_items("date(o.created_at) = ?", (day,))
+        ]
+    )
+
+
+@bp.route("/audit")
+@role_required("admin")
+def audit_log():
+    rows = get_db().execute("SELECT * FROM audit ORDER BY id DESC LIMIT 300").fetchall()
+    return render_template("audit.html", rows=rows)
