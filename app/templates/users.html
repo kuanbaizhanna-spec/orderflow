@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Пайдаланушылар{% endblock %}
+{% block content %}
+<h1>Пайдаланушылар</h1>
+<p class="sub">5 рет қате кірсе, аккаунт 15 минутқа бұғатталады.</p>
+<div class="scroll"><table>
+  <thead><tr><th>Логин</th><th>Рөл</th><th>Күйі</th></tr></thead>
+  <tbody>{% for u in users %}<tr><td>{{ u.username }}</td><td>{{ ROLE_NAMES[u.role] }}</td><td>{{ 'бұғатталған ' ~ u.locked_until if u.locked_until else 'белсенді' }}</td></tr>{% endfor %}</tbody>
+</table></div>
+<h2>Жаңа пайдаланушы</h2>
+<form method="post" class="panel f2">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <div><label for="un">Логин</label><input id="un" name="username" required></div>
+  <div><label for="ur">Рөл</label><select id="ur" name="role">{% for k, v in ROLE_NAMES.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+  <div><label for="up">Құпиясөз (кемінде 8 таңба)</label><input id="up" name="password" type="password" minlength="8" autocomplete="new-password" required></div>
+  <div style="align-self:end"><button class="btn">Қосу</button></div>
+</form>
+{% endblock %}

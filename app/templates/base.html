@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="kk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}OrderFlow{% endblock %} — OrderFlow</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+{% if g.user %}
+<header>
+  <a class="logo" href="{{ url_for('views.board') }}">Order<b>Flow</b></a>
+  <nav>
+    {% set links = [('views.board', 'Тақта', 'operator'), ('views.new_order', '+ Жаңа тапсырыс', 'operator'),
+                    ('views.clients', 'Клиенттер', 'manager'), ('views.report', 'Есеп', 'manager'),
+                    ('views.catalog', 'Каталог', 'manager'), ('auth.users', 'Пайдаланушылар', 'admin'),
+                    ('views.audit_log', 'Аудит', 'admin')] %}
+    {% for ep, label, role in links if can(role) %}
+      <a href="{{ url_for(ep) }}"{% if request.endpoint == ep %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  <form class="me" method="post" action="{{ url_for('auth.logout') }}">
+    <span>{{ g.user.username }} · {{ ROLE_NAMES[g.user.role] }}</span>
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <button>Шығу</button>
+  </form>
+</header>
+{% endif %}
+<main>
+  {% with msgs = get_flashed_messages() %}{% if msgs %}
+  <ul class="flash" role="status">{% for m in msgs %}<li>{{ m }}</li>{% endfor %}</ul>
+  {% endif %}{% endwith %}
+  {% block content %}{% endblock %}
+</main>
+</body>
+</html>
