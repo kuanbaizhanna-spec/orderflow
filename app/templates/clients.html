@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Клиенттер{% endblock %}
+{% block content %}
+<h1>Клиенттер</h1>
+<p class="sub">{{ clients|length }} клиент · тарихын көру үшін атын басыңыз</p>
+<div class="scroll"><table>
+  <thead><tr><th>Клиент</th><th>Телефон</th><th class="num">Тапсырыс</th><th class="num">Сома</th><th>Соңғы тапсырыс</th></tr></thead>
+  <tbody>
+  {% for c in clients %}
+    <tr><td><a href="{{ url_for('views.client', client_id=c.id) }}"><b>{{ c.name }}</b></a></td><td>{{ c.phone or '—' }}</td>
+      <td class="num">{{ c.n }}</td><td class="num">{{ c.total|money }}</td><td>{{ (c.last or '—')[:16] }}</td></tr>
+  {% else %}
+    <tr><td colspan="5" class="empty">Әзірге клиент жоқ</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endblock %}

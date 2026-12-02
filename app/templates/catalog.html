@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Каталог{% endblock %}
+{% block content %}
+<h1>Каталог</h1>
+<p class="sub">Баға өзгерсе, жаңа тапсырыстарға қолданылады; ескі тапсырыстардың бағасы сақталады. «AI кілт сөздері» — парсер танитын сөздердің басы.</p>
+<div class="scroll"><table>
+  <thead><tr><th colspan="5" style="padding:0"><div class="it cat"><span>Атауы</span><span>Бағасы, ₸</span><span>AI кілт сөздері</span><span>Белсенді</span><span></span></div></th></tr></thead>
+  <tbody>
+  {% for p in products %}
+    <tr><td colspan="5" style="padding:0">
+      <form method="post" class="it cat">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="{{ p.id }}">
+        <input name="name" value="{{ p.name }}" aria-label="Атауы" required>
+        <input name="price" type="number" min="0" value="{{ p.price }}" aria-label="Бағасы" required>
+        <input name="aliases" value="{{ p.aliases }}" aria-label="AI кілт сөздері">
+        <label class="check" style="margin:0"><input type="checkbox" name="active" value="1"{% if p.active %} checked{% endif %} aria-label="Белсенді"></label>
+        <button class="btn g s">Сақтау</button>
+      </form>
+    </td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+<h2>Жаңа тауар</h2>
+<form method="post" class="panel f2">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <div><label for="nn">Атауы</label><input id="nn" name="name" required></div>
+  <div><label for="np">Бағасы, ₸</label><input id="np" name="price" type="number" min="0" required></div>
+  <div><label for="na">AI кілт сөздері</label><input id="na" name="aliases" placeholder="мысалы: мокк mocha"></div>
+  <div style="align-self:end"><button class="btn">Қосу</button></div>
+</form>
+{% endblock %}

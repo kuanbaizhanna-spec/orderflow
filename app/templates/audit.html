@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Аудит{% endblock %}
+{% block content %}
+<h1>Аудит журналы</h1>
+<p class="sub">Соңғы 300 әрекет: кіру, тапсырыс, мәртебе, төлем, каталог, экспорт.</p>
+<div class="scroll"><table>
+  <thead><tr><th>Уақыты</th><th>Пайдаланушы</th><th>Әрекет</th><th>Мәлімет</th></tr></thead>
+  <tbody>{% for a in rows %}<tr><td style="white-space:nowrap">{{ a.at }}</td><td>{{ a.user }}</td><td>{{ a.action }}</td><td>{{ a.details }}</td></tr>
+  {% else %}<tr><td colspan="4" class="empty">Жазба жоқ</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endblock %}

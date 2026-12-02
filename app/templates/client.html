@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ client.name }}{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('views.clients') }}">← Клиенттер</a></p>
+<h1>{{ client.name }}</h1>
+<p class="sub">{{ client.phone or 'Телефон жоқ' }} · {{ orders|length }} тапсырыс · {{ orders|sum(attribute='total')|money }}</p>
+<div class="scroll"><table>
+  <thead><tr><th>Күні</th><th>ID</th><th>Тауарлар</th><th class="num">Сома</th><th>Мәртебе</th></tr></thead>
+  <tbody>
+  {% for o in orders %}
+    <tr><td>{{ o.created_at[:16] }}</td><td>{{ o.id|oid }}</td>
+      <td>{% for i in o['items'] %}{{ i.name }} ×{{ i.qty }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+      <td class="num">{{ o.total|money }}</td><td>{{ names[o.status] }}{% if not o.paid %} · <span class="tag no">төленбеген</span>{% endif %}</td></tr>
+  {% else %}
+    <tr><td colspan="5" class="empty">Тапсырыс жоқ</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endblock %}

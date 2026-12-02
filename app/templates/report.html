@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Есеп {{ day }}{% endblock %}
+{% block content %}
+<h1>Күндік есеп</h1>
+<p class="sub">Есеп {{ '%.1f'|format(r.ms) }} мс ішінде автоматты құрылды (бұрын қолмен ~30 мин). Бас тартылған тапсырыстар кірмейді.</p>
+<form class="tools noprint" method="get">
+  <input type="date" name="date" value="{{ day }}" aria-label="Күні" style="max-width:200px" onchange="this.form.submit()">
+  <a class="btn g" href="{{ url_for('views.report_csv', date=day) }}">CSV жүктеу</a>
+  <button type="button" class="btn g" onclick="print()">Басып шығару</button>
+</form>
+<div class="kpi">
+  <div><b>{{ r.count }}</b><span>тапсырыс</span></div>
+  <div><b>{{ r.revenue|money }}</b><span>түсім</span></div>
+  <div><b>{{ r.paid|money }}</b><span>төленген</span></div>
+  <div><b>{{ r.debt|money }}</b><span>төленбеген</span></div>
+  <div><b>{{ r.avg|money if r.count else '—' }}</b><span>орташа чек</span></div>
+  <div><b>{{ r.done }}/{{ r.count }}</b><span>берілді</span></div>
+</div>
+<h2>Тауарлар бойынша</h2>
+{% set top = r.products[0][1].sum if r.products else 1 %}
+<div class="scroll"><table>
+  <thead><tr><th>Тауар</th><th class="num">Саны</th><th class="num">Сома</th><th style="width:35%">Үлесі</th></tr></thead>
+  <tbody>
+  {% for name, v in r.products %}
+    <tr><td>{{ name }}</td><td class="num">{{ v.qty }}</td><td class="num">{{ v.sum|money }}</td>
+      <td><div class="bar" style="width:{{ (v.sum / top * 100)|round(1) }}%"></div></td></tr>
+  {% else %}
+    <tr><td colspan="4" class="empty">Бұл күні тапсырыс жоқ</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+<h2>Арналар бойынша</h2>
+<div class="kpi">{% for name, n in r.channels.items() %}<div><b>{{ n }}</b><span>{{ name }}</span></div>{% endfor %}</div>
+{% endblock %}
