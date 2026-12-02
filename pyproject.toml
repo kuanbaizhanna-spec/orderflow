@@ -1,0 +1,18 @@
+[project]
+name = "orderflow"
+version = "1.0.0"
+description = "OrderFlow — шағын бизнеске арналған тапсырыстарды басқару жүйесі"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = [".", "tests"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+# local time is intentional: the cafe works in its own time zone (TZ is set in Docker)
+select = ["E", "F", "W", "I", "B", "UP", "S"]
+ignore = ["S101", "S311", "S608"]

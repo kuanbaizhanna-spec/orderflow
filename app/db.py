@@ -1,0 +1,149 @@
+import os
+import random
+import sqlite3
+from datetime import datetime, timedelta
+
+import click
+from flask import current_app, g
+from werkzeug.security import generate_password_hash
+
+PRODUCTS = [
+    ("Латте", 1200, "латт latte"),
+    ("Капучино", 1100, "капуч cappuc"),
+    ("Американо", 900, "американ americ"),
+    ("Раф", 1400, "раф raf"),
+    ("Круассан", 800, "круасс croiss"),
+    ("Чизкейк", 1500, "чизкейк cheesec"),
+    ("Сэндвич", 1300, "сэндв сендв sandw"),
+    ("Шай", 600, "шай чай tea"),
+]
+
+
+def now():
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def get_db():
+    if "db" not in g:
+        g.db = sqlite3.connect(current_app.config["DATABASE"])
+        g.db.row_factory = sqlite3.Row
+        g.db.execute("PRAGMA foreign_keys = ON")
+    return g.db
+
+
+def close_db(e=None):
+    db = g.pop("db", None)
+    if db is not None:
+        db.close()
+
+
+def audit(action, details=""):
+    user = g.user["username"] if g.get("user") else "-"
+    get_db().execute(
+        "INSERT INTO audit (at, user, action, details) VALUES (?, ?, ?, ?)",
+        (now(), user, action, details),
+    )
+
+
+def init_db():
+    with current_app.open_resource("schema.sql") as f:
+        get_db().executescript(f.read().decode("utf-8"))
+
+
+def seed_base(password):
+    """Users and catalog; does nothing if users already exist."""
+    db = get_db()
+    if db.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
+        return False
+    for role in ("admin", "manager", "operator"):
+        db.execute(
+            "INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)",
+            (role, generate_password_hash(password), role),
+        )
+    db.executemany("INSERT INTO products (name, price, aliases) VALUES (?, ?, ?)", PRODUCTS)
+    db.commit()
+    return True
+
+
+def seed_demo(days=7):
+    """Example orders for the demo stand. Not real customer data."""
+    db = get_db()
+    rnd = random.Random(7)
+    people = [
+        ("Айгерім", "+77011112233"),
+        ("Марат", "+77029998877"),
+        ("Дана", "+77475556677"),
+        ("Ерлан", "+77075554433"),
+        ("Әсел", "+77781234567"),
+        ("Нұрлан", "+77013332211"),
+        ("Мадина", "+77058889900"),
+        ("Тимур", "+77714445566"),
+    ]
+    for name, phone in people:
+        db.execute("INSERT OR IGNORE INTO clients (name, phone, created_at) VALUES (?, ?, ?)", (name, phone, now()))
+    clients = {r["phone"]: r["id"] for r in db.execute("SELECT id, phone FROM clients")}
+    products = db.execute("SELECT * FROM products WHERE active = 1").fetchall()
+    channels = ["WhatsApp", "Instagram", "Телефон", "Келіп берді"]
+    today = datetime.now()
+    for day in range(days - 1, -1, -1):
+        n = 12 if day == 0 else rnd.randint(14, 22)
+        last_hour = max(9, today.hour) if day == 0 else 20
+        for k in range(n):
+            created = (today - timedelta(days=day)).replace(
+                hour=8 + k * (last_hour - 8) // n, minute=rnd.randrange(60), second=0
+            )
+            status = "done" if day else rnd.choice(["new", "new", "cooking", "cooking", "ready", "done"])
+            base = created if status == "done" else max(created, today)
+            pickup = (base + timedelta(minutes=rnd.randint(20, 80))).strftime("%H:%M")
+            picked = {}
+            for _ in range(rnd.randint(1, 3)):
+                p = rnd.choice(products)
+                picked[p["id"]] = (p, picked.get(p["id"], (p, 0))[1] + rnd.randint(1, 2))
+            total = sum(p["price"] * q for p, q in picked.values())
+            _, phone = rnd.choice(people)
+            cur = db.execute(
+                "INSERT INTO orders (client_id, channel, pickup, status, paid, total, created_at, created_by)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, 'demo')",
+                (
+                    clients[phone],
+                    rnd.choice(channels),
+                    pickup,
+                    status,
+                    int(status == "done" or rnd.random() < 0.6),
+                    total,
+                    created.strftime("%Y-%m-%d %H:%M:%S"),
+                ),
+            )
+            db.executemany(
+                "INSERT INTO order_items (order_id, product_id, name, price, qty) VALUES (?, ?, ?, ?, ?)",
+                [(cur.lastrowid, p["id"], p["name"], p["price"], q) for p, q in picked.values()],
+            )
+    db.commit()
+
+
+@click.command("init-db")
+def init_db_command():
+    """Create tables (safe to run again)."""
+    init_db()
+    click.echo("Дерекқор дайын.")
+
+
+@click.command("seed")
+@click.option("--demo", is_flag=True, help="Демо тапсырыстарды да қосу.")
+def seed_command(demo):
+    """Create tables, default users and catalog."""
+    init_db()
+    password = os.environ.get("DEMO_PASSWORD", "orderflow2026")
+    if seed_base(password):
+        click.echo(f"Пайдаланушылар: admin / manager / operator, құпиясөз: {password} (өзгертіңіз!)")
+        if demo:
+            seed_demo()
+            click.echo("Демо тапсырыстар қосылды.")
+    else:
+        click.echo("Дерекқорда деректер бар, ештеңе өзгермеді.")
+
+
+def init_app(app):
+    app.teardown_appcontext(close_db)
+    app.cli.add_command(init_db_command)
+    app.cli.add_command(seed_command)
