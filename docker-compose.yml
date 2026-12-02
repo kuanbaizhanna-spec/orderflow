@@ -1,0 +1,25 @@
+services:
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-orderflow2026}
+      SEED_DEMO: "1"
+    volumes:
+      - orderflow-data:/data
+    restart: unless-stopped
+
+  # lab 11: uptime monitoring for the demo stand, open http://localhost:3001
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    ports:
+      - "3001:3001"
+    volumes:
+      - kuma-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  orderflow-data:
+  kuma-data:

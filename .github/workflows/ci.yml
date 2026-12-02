@@ -1,0 +1,45 @@
+name: OrderFlow CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Тәуелділіктерді орнату
+        run: pip install -r requirements-dev.txt
+
+      - name: Линтер (ruff)
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Тесттер және қамту (DoD ≥ 70%)
+        run: pytest --cov=app --cov-report=term-missing --cov-fail-under=70
+
+      - name: Тәуелділіктердің осалдығы (pip-audit)
+        run: pip-audit -r requirements.txt
+
+  docker:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Docker бейнесін құрастыру
+        run: docker build -t orderflow:${{ github.sha }} .
+      - name: Контейнерді іске қосып, /health тексеру
+        run: |
+          docker run -d --name of -p 8000:8000 -e SECRET_KEY=ci orderflow:${{ github.sha }}
+          for i in $(seq 1 20); do curl -fs localhost:8000/health && exit 0; sleep 1; done
+          docker logs of; exit 1
