@@ -2,7 +2,7 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY,
   username TEXT UNIQUE NOT NULL,
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('operator', 'manager', 'admin')),
+  role TEXT NOT NULL CHECK (role IN ('courier', 'operator', 'manager', 'admin')),
   failed INTEGER NOT NULL DEFAULT 0,
   locked_until TEXT
 );
@@ -34,7 +34,10 @@ CREATE TABLE IF NOT EXISTS orders (
   note TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   created_by TEXT NOT NULL,
-  done_at TEXT
+  done_at TEXT,
+  kind TEXT NOT NULL DEFAULT 'pickup' CHECK (kind IN ('hall', 'pickup', 'delivery')),
+  address TEXT NOT NULL DEFAULT '',
+  courier TEXT
 );
 
 -- name/price are copied so old orders keep their price after catalog changes

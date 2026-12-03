@@ -42,3 +42,24 @@ def test_nothing_found():
 
 def test_invalid_time_ignored():
     assert parse_message("латте 25:99", CATALOG)["pickup"] == ""
+
+
+def test_delivery_with_address_keyword():
+    r = parse_message(
+        "Сәлем, 2 латте мен круассан жеткізіп беріңіз, мекенжай: Абай даңғылы 45, 12 пәтер, Айгерім +7 701 111 22 33",
+        CATALOG,
+    )
+    assert r["kind"] == "delivery" and r["address"] == "Абай даңғылы 45, 12 пәтер"
+    assert r["name"] == "Айгерім" and items(r) == {LATTE: 2, CROISSANT: 1}
+
+
+def test_delivery_russian_and_street_word():
+    r = parse_message("Здравствуйте, доставка: два капучино, адрес Толе би 120, кв 5, Марат 87011234567", CATALOG)
+    assert (r["kind"], r["address"], r["name"]) == ("delivery", "Толе би 120, кв 5", "Марат")
+    r = parse_message("латте, Жібек жолы көшесі 33, 2 подъезд, Дана", CATALOG)
+    assert (r["kind"], r["address"], r["name"]) == ("delivery", "Жібек жолы көшесі 33, 2 подъезд", "Дана")
+
+
+def test_no_delivery_without_hints():
+    r = parse_message("Здравствуйте! Два капучино и чизкейк на 9.30, Марат", CATALOG)
+    assert r["kind"] == "" and r["address"] == ""

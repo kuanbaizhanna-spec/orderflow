@@ -59,3 +59,9 @@ th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);font-
 input.filled,select.filled{border-color:var(--acc);background:var(--acc2)}
 details summary{cursor:pointer;font-weight:600;margin-bottom:4px}
 .ai .btn.g{background:var(--card);border:1px solid var(--line)}.total{font-size:20px;font-weight:800;margin:12px 0}
+.kinds{border:0;padding:0;margin:0 0 6px;display:flex;flex-wrap:wrap;gap:8px}.kinds legend{font-weight:600;font-size:14px;margin-bottom:4px;padding:0}
+.kind{display:flex;align-items:center;gap:6px;margin:0;border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer;min-height:44px}
+.kind:has(input:checked){border-color:var(--acc);background:var(--acc2)}.kind input{width:18px;min-height:18px}
+.tag.kind-delivery{background:light-dark(#e3ecfb,#18243a);color:light-dark(#2456a6,#9bbcf0)}
+.dl{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}.dl .addr{font-weight:700;margin-top:4px}
+.o.mine{border-color:var(--acc);box-shadow:inset 4px 0 0 var(--acc)}

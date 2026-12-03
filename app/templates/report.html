@@ -30,6 +30,8 @@
   {% endfor %}
   </tbody>
 </table></div>
+<h2>Тапсырыс түрі бойынша</h2>
+<div class="kpi">{% for name, n in r.kinds.items() %}<div><b>{{ n }}</b><span>{{ name }}</span></div>{% endfor %}</div>
 <h2>Арналар бойынша</h2>
 <div class="kpi">{% for name, n in r.channels.items() %}<div><b>{{ n }}</b><span>{{ name }}</span></div>{% endfor %}</div>
 {% endblock %}

@@ -80,17 +80,37 @@ def parse_message(text, products):
     if m:
         phone = "+7" + re.sub(r"\D", "", m[0])[1:]
 
+    # address first, so a street name is not taken for the customer's name
+    kind = "delivery" if re.search(r"жеткіз|доставк|привез|курьер|мекенжай|адрес", text, re.I) else ""
+    flat = r"(?:,\s*(?:\d+\s*)?(?:пәтер|кв\.?|подъезд|кеңсе|қабат|этаж)\s*\d*)?"
+    house = r"[^,\n.;!?]*?\d+[\w/-]*"
+    street = r"(?:көшесі|даңғылы|ықшамаудан|ул\.?|улица|пр\.?|проспект|мкр)"
+    address = ""
+    for pattern in (
+        rf"(?:мекенжай(?:ым)?|адрес\w*)\s*[:\-–]?\s*({house}{flat})",
+        rf"([{UPPER}][\w-]*(?:\s[\w-]+)?\s+{street}\s*\d+[\w/-]*{flat})",
+        rf"(?:\bна|\bпо)\s+([{UPPER}][\w-]*(?:\s[\w-]+)?\s*\d+[\w/-]*{flat})" if kind else None,
+    ):
+        m = pattern and re.search(pattern, text, re.I if pattern.startswith("(?:мекенжай") else 0)
+        if m:
+            address = m[1].strip(" ,")
+            kind = "delivery"
+            break
+
     name = ""
-    m = re.search(rf"(?:атым|есімім|меня зовут|это)\s+([{UPPER}]\w+)", text)
+    rest = text.replace(address, " ") if address else text
+    m = re.search(rf"(?:атым|есімім|меня зовут|это)\s+([{UPPER}]\w+)", rest)
     if m:
         name = m[1]
     else:
-        for word in reversed(re.split(r"[\s,.!?;:()]+", text)):
+        for word in reversed(re.split(r"[\s,.!?;:()]+", rest)):
             if re.fullmatch(rf"[{UPPER}][^\W\d_]+", word) and word.lower() not in STOP and not match(word.lower()):
                 name = word
                 break
 
     return {
+        "kind": kind,
+        "address": address,
         "name": name,
         "phone": phone,
         "pickup": pickup,

@@ -10,8 +10,8 @@ from .db import audit, get_db
 
 bp = Blueprint("auth", __name__)
 
-ROLES = {"operator": 1, "manager": 2, "admin": 3}
-ROLE_NAMES = {"operator": "Оператор", "manager": "Менеджер", "admin": "Әкімші"}
+ROLES = {"courier": 0, "operator": 1, "manager": 2, "admin": 3}
+ROLE_NAMES = {"courier": "Курьер", "operator": "Оператор", "manager": "Менеджер", "admin": "Әкімші"}
 MAX_FAILS = 5
 LOCK_MINUTES = 15
 
@@ -74,7 +74,8 @@ def login():
             db.commit()
             nxt = request.args.get("next", "")
             # only local paths, so the login form cannot redirect to another site
-            return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("views.board"))
+            home = url_for("views.deliveries" if user["role"] == "courier" else "views.board")
+            return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else home)
         else:
             if user:
                 fails = user["failed"] + 1

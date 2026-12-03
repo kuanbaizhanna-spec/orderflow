@@ -16,6 +16,7 @@ STATUSES = [("new", "Жаңа"), ("cooking", "Дайындалуда"), ("ready"
 STATUS_NAMES = dict(STATUSES) | {"cancelled": "Бас тартылды"}
 FLOW = [s for s, _ in STATUSES]
 CHANNELS = ["WhatsApp", "Instagram", "Телефон", "Келіп берді"]
+KINDS = {"hall": "Залда", "pickup": "Алып кету", "delivery": "Жеткізу"}
 ITEM_ROWS = 8
 
 
@@ -88,6 +89,7 @@ def board():
         q=q,
         pay=pay,
         active=sum(o["status"] != "done" for o in orders),
+        kinds=KINDS,
         late=sum(o["late"] for o in orders),
         flow=FLOW,
     )
@@ -99,6 +101,8 @@ def empty_form():
         "phone": "",
         "channel": CHANNELS[0],
         "pickup": "",
+        "kind": "pickup",
+        "address": "",
         "paid": False,
         "note": "",
         "message": "",
@@ -120,6 +124,8 @@ def new_order():
             phone=f.get("phone", "").strip(),
             channel=f.get("channel", ""),
             pickup=f.get("pickup", "").strip(),
+            kind=f.get("kind", ""),
+            address=f.get("address", "").strip()[:200],
             paid=bool(f.get("paid")),
             note=f.get("note", "").strip()[:500],
             message=f.get("message", ""),
@@ -146,7 +152,9 @@ def new_order():
                 flash(e)
     shown = min(max(len(form["items"]) + 2, 3), ITEM_ROWS)  # filled rows + 2 empty, not a wall of blanks
     rows = (form["items"] + [{"product_id": "", "qty": 1}] * ITEM_ROWS)[:shown]
-    return render_template("order_form.html", form=form, rows=rows, products=products, channels=CHANNELS, ai=ai)
+    return render_template(
+        "order_form.html", form=form, rows=rows, products=products, channels=CHANNELS, kinds=KINDS, ai=ai
+    )
 
 
 def save_order(form, products):
@@ -175,6 +183,10 @@ def save_order(form, products):
         errors.append("Алу уақыты СС:ММ форматында болуы керек.")
     if form["channel"] not in CHANNELS:
         errors.append("Арна қате.")
+    if form["kind"] not in KINDS:
+        errors.append("Тапсырыс түрін таңдаңыз.")
+    elif form["kind"] == "delivery" and not form["address"]:
+        errors.append("Жеткізу үшін мекенжай керек.")
     if errors:
         return errors, None
 
@@ -196,8 +208,8 @@ def save_order(form, products):
     # total is computed from catalog prices on the server, never taken from the form
     total = sum(p["price"] * q for p, q in items)
     order_id = db.execute(
-        "INSERT INTO orders (client_id, channel, pickup, paid, total, note, created_at, created_by)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO orders (client_id, channel, pickup, paid, total, note, created_at, created_by, kind, address)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             client_id,
             form["channel"],
@@ -207,6 +219,8 @@ def save_order(form, products):
             form["note"],
             now(),
             g.user["username"],
+            form["kind"],
+            form["address"] if form["kind"] == "delivery" else "",
         ),
     ).lastrowid
     db.executemany(
@@ -264,6 +278,59 @@ def cancel(order_id):
     get_db().commit()
     flash(f"{oid(order_id)} тапсырысынан бас тартылды.")
     return redirect(url_for("views.board"))
+
+
+@bp.route("/deliveries")
+@role_required("courier")
+def deliveries():
+    """Courier view: today's delivery orders that are not handed over yet."""
+    orders = orders_with_items(
+        "o.kind = 'delivery' AND o.status IN ('new', 'cooking', 'ready') AND date(o.created_at) = ?",
+        (date.today().isoformat(),),
+    )
+    me = g.user["username"]
+    groups = [
+        ("Менде — жолда", [o for o in orders if o["courier"] == me]),
+        ("Дайын — алып кетуге болады", [o for o in orders if o["status"] == "ready" and not o["courier"]]),
+        ("Дайындалып жатыр", [o for o in orders if o["status"] in ("new", "cooking") and not o["courier"]]),
+        ("Басқа курьерде", [o for o in orders if o["courier"] and o["courier"] != me]),
+    ]
+    delivered = (
+        get_db()
+        .execute(
+            "SELECT COUNT(*) FROM orders WHERE kind = 'delivery' AND status = 'done'"
+            " AND courier = ? AND date(done_at) = ?",
+            (me, date.today().isoformat()),
+        )
+        .fetchone()[0]
+    )
+    return render_template("deliveries.html", groups=groups, delivered=delivered)
+
+
+@bp.route("/orders/<int:order_id>/take", methods=("POST",))
+@role_required("courier")
+def take(order_id):
+    o = get_order(order_id)
+    if o["kind"] != "delivery" or o["status"] != "ready" or o["courier"]:
+        flash(f"{oid(order_id)} тапсырысын алуға болмайды: ол дайын емес немесе басқа курьерде.")
+    else:
+        get_db().execute("UPDATE orders SET courier = ? WHERE id = ?", (g.user["username"], order_id))
+        audit("delivery_take", oid(order_id))
+        get_db().commit()
+    return redirect(url_for("views.deliveries"))
+
+
+@bp.route("/orders/<int:order_id>/delivered", methods=("POST",))
+@role_required("courier")
+def delivered(order_id):
+    o = get_order(order_id)
+    if o["courier"] != g.user["username"] or o["status"] == "done":
+        abort(403)
+    get_db().execute("UPDATE orders SET status = 'done', done_at = ? WHERE id = ?", (now(), order_id))
+    audit("delivery_done", oid(order_id))
+    get_db().commit()
+    flash(f"{oid(order_id)} жеткізілді ✓")
+    return redirect(url_for("views.deliveries"))
 
 
 @bp.route("/clients")
@@ -344,6 +411,7 @@ def build_report(day):
         "active_sum": sum(o["total"] for o in active),
         "products": sorted(products.items(), key=lambda kv: -kv[1]["sum"]),
         "channels": channels,
+        "kinds": {name: sum(o["kind"] == k for o in orders) for k, name in KINDS.items()},
         "ms": (time.perf_counter() - t0) * 1000,
     }
 
@@ -401,7 +469,21 @@ def api_orders():
     day = report_day()
     return jsonify(
         [
-            {k: o[k] for k in ("id", "created_at", "client", "channel", "status", "paid", "total", "items")}
+            {
+                k: o[k]
+                for k in (
+                    "id",
+                    "created_at",
+                    "client",
+                    "channel",
+                    "kind",
+                    "address",
+                    "status",
+                    "paid",
+                    "total",
+                    "items",
+                )
+            }
             for o in orders_with_items("date(o.created_at) = ?", (day,))
         ]
     )

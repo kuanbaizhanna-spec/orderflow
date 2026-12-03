@@ -55,11 +55,36 @@ def migrate():
     """Add columns that older databases do not have yet."""
     db = get_db()
     cols = {r[1] for r in db.execute("PRAGMA table_info(orders)")}
-    if cols and "done_at" not in cols:
+    if not cols:
+        return
+    if "done_at" not in cols:
         db.execute("ALTER TABLE orders ADD COLUMN done_at TEXT")
         # old handed-over orders: best guess is the creation time
         db.execute("UPDATE orders SET done_at = created_at WHERE status = 'done'")
-        db.commit()
+    for col, ddl in [
+        ("kind", "TEXT NOT NULL DEFAULT 'pickup'"),
+        ("address", "TEXT NOT NULL DEFAULT ''"),
+        ("courier", "TEXT"),
+    ]:
+        if col not in cols:
+            db.execute(f"ALTER TABLE orders ADD COLUMN {col} {ddl}")
+    users_sql = db.execute("SELECT sql FROM sqlite_master WHERE name = 'users'").fetchone()
+    if users_sql and "'courier'" not in users_sql[0]:
+        # SQLite cannot change a CHECK constraint in place: rebuild the table with the courier role
+        db.executescript("""
+            ALTER TABLE users RENAME TO users_old;
+            CREATE TABLE users (
+              id INTEGER PRIMARY KEY,
+              username TEXT UNIQUE NOT NULL,
+              password_hash TEXT NOT NULL,
+              role TEXT NOT NULL CHECK (role IN ('courier', 'operator', 'manager', 'admin')),
+              failed INTEGER NOT NULL DEFAULT 0,
+              locked_until TEXT
+            );
+            INSERT INTO users SELECT id, username, password_hash, role, failed, locked_until FROM users_old;
+            DROP TABLE users_old;
+        """)
+    db.commit()
 
 
 def seed_base(password):
@@ -67,7 +92,7 @@ def seed_base(password):
     db = get_db()
     if db.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
         return False
-    for role in ("admin", "manager", "operator"):
+    for role in ("admin", "manager", "operator", "courier"):
         db.execute(
             "INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)",
             (role, generate_password_hash(password), role),
@@ -96,6 +121,13 @@ def seed_demo(days=7):
     clients = {r["phone"]: r["id"] for r in db.execute("SELECT id, phone FROM clients")}
     products = db.execute("SELECT * FROM products WHERE active = 1").fetchall()
     channels = ["WhatsApp", "Instagram", "Телефон", "Келіп берді"]
+    addresses = [
+        "Абай даңғылы 45, 12 пәтер",
+        "Төле би көшесі 120",
+        "Жібек жолы 33, 2 подъезд",
+        "Әл-Фараби 17, кеңсе 301",
+        "Қонаев көшесі 8",
+    ]
     today = datetime.now()
     for day in range(days - 1, -1, -1):
         n = 12 if day == 0 else rnd.randint(14, 22)
@@ -113,9 +145,11 @@ def seed_demo(days=7):
                 picked[p["id"]] = (p, picked.get(p["id"], (p, 0))[1] + rnd.randint(1, 2))
             total = sum(p["price"] * q for p, q in picked.values())
             _, phone = rnd.choice(people)
+            # demo shows more deliveries than the real 10% so the courier page is not empty
+            kind = rnd.choice(["hall", "hall", "pickup", "delivery", "delivery"])
             cur = db.execute(
-                "INSERT INTO orders (client_id, channel, pickup, status, paid, total, created_at, created_by, done_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, 'demo', ?)",
+                "INSERT INTO orders (client_id, channel, pickup, status, paid, total, created_at, created_by, done_at,"
+                " kind, address) VALUES (?, ?, ?, ?, ?, ?, ?, 'demo', ?, ?, ?)",
                 (
                     clients[phone],
                     rnd.choice(channels),
@@ -127,6 +161,8 @@ def seed_demo(days=7):
                     (created + timedelta(minutes=rnd.randint(10, 40))).strftime("%Y-%m-%d %H:%M:%S")
                     if status == "done"
                     else None,
+                    kind,
+                    rnd.choice(addresses) if kind == "delivery" else "",
                 ),
             )
             db.executemany(

@@ -36,6 +36,6 @@ def login(client, username, password=PASSWORD):
 def as_role(client):
     def _login(role):
         login(client, role)
-        return csrf(client, "/")
+        return csrf(client, "/login")  # every role can open it, couriers have no board
 
     return _login

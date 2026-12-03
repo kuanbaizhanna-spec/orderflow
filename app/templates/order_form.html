@@ -13,6 +13,7 @@
       <button type="button" class="btn g s" data-example="Сәлем, 2 латте мен круассан, 15:00-де аламын, Айгерім +7 701 111 22 33">Қазақша</button>
       <button type="button" class="btn g s" data-example="Здравствуйте! Два капучино и чизкейк на 9.30, Марат +7 701 123 45 67">Орысша</button>
       <button type="button" class="btn g s" data-example="салем, үш американо, сэндвич х2, 13:15 ке, атым Ерлан 87075554433">Сан сөзбен</button>
+      <button type="button" class="btn g s" data-example="Сәлем, 2 латте мен чизкейк жеткізіп беріңізші, мекенжай: Абай даңғылы 45, 12 пәтер, 14:30-ға, Дана +7 747 555 66 77">🚚 Жеткізу</button>
     </div>
     <p><button class="btn" name="action" value="parse" style="width:100%">✨ AI: хабарламадан толтыру</button></p>
 
@@ -22,7 +23,8 @@
       <ul>
         <li class="{{ 'ok' if ai.name else 'miss' }}">Клиент: <b>{{ ai.name or 'табылмады — қолмен жазыңыз' }}</b></li>
         <li class="{{ 'ok' if ai.phone else 'miss' }}">Телефон: <b>{{ ai.phone or 'табылмады' }}</b></li>
-        <li class="{{ 'ok' if ai.pickup else 'miss' }}">Алу уақыты: <b>{{ ai.pickup or 'табылмады' }}</b></li>
+        <li class="{{ 'ok' if ai.pickup else 'miss' }}">Уақыты: <b>{{ ai.pickup or 'табылмады' }}</b></li>
+        {% if ai.kind == 'delivery' %}<li class="{{ 'ok' if ai.address else 'miss' }}">🚚 Жеткізу, мекенжай: <b>{{ ai.address or 'табылмады — қолмен жазыңыз' }}</b></li>{% endif %}
         <li class="{{ 'ok' if ai['items'] else 'miss' }}">Тауарлар: <b>{% for n, q in ai['items'] %}{{ n }} ×{{ q }}{% if not loop.last %}, {% endif %}{% else %}табылмады — қолмен таңдаңыз{% endfor %}</b></li>
       </ul>
       {% if ai['items'] %}<p style="margin:6px 0 0">Сома: <b>{{ ai.total|money }}</b></p>{% endif %}
@@ -40,11 +42,21 @@
   <div class="panel">
     <h2 class="step"><span>2</span> Тексеріп, сақтаңыз</h2>
     {% if ai %}<p class="note" style="margin-top:0">Қызғылт сары өрістерді AI толтырды — тексеріңіз.</p>{% endif %}
+    <fieldset class="kinds">
+      <legend>Тапсырыс түрі</legend>
+      {% for k, label in kinds.items() %}
+      <label class="kind"><input type="radio" name="kind" value="{{ k }}"{% if form.kind == k %} checked{% endif %}> {{ {'hall': '🍽', 'pickup': '🛍', 'delivery': '🚚'}[k] }} {{ label }}</label>
+      {% endfor %}
+    </fieldset>
+    <div id="addr">
+      <label for="fa">Жеткізу мекенжайы</label>
+      <input id="fa" name="address" value="{{ form.address }}" maxlength="200" placeholder="Көше, үй, пәтер / подъезд"{% if ai and ai.address %} class="filled"{% endif %}>
+    </div>
     <div class="f2">
       <div><label for="fn">Клиент аты</label><input id="fn" name="name" value="{{ form.name }}" maxlength="80"{% if ai and ai.name %} class="filled"{% endif %}></div>
       <div><label for="fp">Телефон</label><input id="fp" name="phone" inputmode="tel" value="{{ form.phone }}" placeholder="+7 7xx xxx xx xx"{% if ai and ai.phone %} class="filled"{% endif %}></div>
       <div><label for="fc">Арна</label><select id="fc" name="channel">{% for c in channels %}<option{% if c == form.channel %} selected{% endif %}>{{ c }}</option>{% endfor %}</select></div>
-      <div><label for="ft">Алу уақыты</label><input id="ft" name="pickup" type="time" value="{{ form.pickup }}"{% if ai and ai.pickup %} class="filled"{% endif %}></div>
+      <div><label for="ft" id="ftl">{{ 'Жеткізу уақыты' if form.kind == 'delivery' else 'Алу уақыты' }}</label><input id="ft" name="pickup" type="time" value="{{ form.pickup }}"{% if ai and ai.pickup %} class="filled"{% endif %}></div>
     </div>
     <label>Тауарлар</label>
     {% for r in rows %}
@@ -65,6 +77,16 @@
 <script>
 {
   const msg = document.getElementById('msg');
+  // address only matters for delivery
+  const addr = document.getElementById('addr'), ftl = document.getElementById('ftl');
+  const syncKind = () => {
+    const delivery = document.querySelector('input[name=kind]:checked')?.value === 'delivery';
+    addr.hidden = !delivery;
+    document.getElementById('fa').required = delivery;
+    ftl.textContent = delivery ? 'Жеткізу уақыты' : 'Алу уақыты';
+  };
+  document.querySelectorAll('input[name=kind]').forEach(r => r.addEventListener('change', syncKind));
+  syncKind();
   document.querySelectorAll('[data-example]').forEach(b => b.addEventListener('click', () => { msg.value = b.dataset.example; msg.focus(); }));
   // live total for the operator; the server recalculates it from catalog prices on save
   const total = document.getElementById('total');

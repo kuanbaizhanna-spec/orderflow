@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Жеткізу{% endblock %}
+{% block head %}<meta http-equiv="refresh" content="60">{% endblock %}
+{% block content %}
+<h1>🚚 Жеткізу</h1>
+<p class="sub">Бүгінгі жеткізу тапсырыстары · сен бүгін жеткіздің: <b>{{ delivered }}</b> · бет минут сайын жаңарады</p>
+{% for title, orders in groups if orders %}
+<h2>{{ title }} <span class="note">({{ orders|length }})</span></h2>
+<div class="dl">
+  {% for o in orders %}
+  <article class="o{% if o.courier == g.user.username %} mine{% endif %}">
+    <div class="t"><span>{{ o.id|oid }}</span><span>{% if o.pickup %}⏱ {{ o.pickup }}-ге{% endif %}</span></div>
+    <div class="n">{{ o.client }}</div>
+    <div class="addr">📍 {{ o.address }}</div>
+    <div class="row" style="gap:6px;margin:6px 0">
+      <a class="btn g s" href="https://2gis.kz/search/{{ o.address|urlencode }}" target="_blank" rel="noopener">2ГИС-те ашу</a>
+      {% if o.phone %}<a class="btn g s" href="tel:{{ o.phone }}">📞 {{ o.phone }}</a>{% endif %}
+    </div>
+    <div class="i">{% for i in o['items'] %}{{ i.name }}{% if i.qty > 1 %} ×{{ i.qty }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</div>
+    {% if o.note %}<div class="note">{{ o.note }}</div>{% endif %}
+    <div class="t" style="margin-top:6px">
+      <span class="tag {{ 'ok' if o.paid else 'no' }}">{{ 'Төленген' if o.paid else 'Клиенттен ' ~ (o.total|money) ~ ' алу керек' }}</span>
+      <span class="sum">{{ o.total|money }}</span>
+    </div>
+    <div class="a">
+      {% if o.courier == g.user.username %}
+      <form method="post" action="{{ url_for('views.delivered', order_id=o.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn">✓ Жеткізілді</button></form>
+      {% elif o.status == 'ready' and not o.courier %}
+      <form method="post" action="{{ url_for('views.take', order_id=o.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn">Мен аламын</button></form>
+      {% elif o.courier %}
+      <span class="note">Курьер: {{ o.courier }}</span>
+      {% else %}
+      <span class="note">Асханада дайындалып жатыр</span>
+      {% endif %}
+    </div>
+  </article>
+  {% endfor %}
+</div>
+{% else %}
+<div class="panel empty">Қазір жеткізу тапсырысы жоқ.</div>
+{% endfor %}
+{% endblock %}

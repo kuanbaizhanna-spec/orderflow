@@ -10,6 +10,7 @@ def order_data(token, **kw):
         "name": "Айгерім",
         "phone": "+7 701 111 22 33",
         "channel": "WhatsApp",
+        "kind": "pickup",
         "pickup": "15:00",
         "note": "",
         "product_id": ["1", "5"],
@@ -183,3 +184,71 @@ def test_drag_and_drop_sets_status(client, app, as_role):
         assert get_db().execute("SELECT status FROM orders").fetchone()[0] == "ready"
     assert client.post("/orders/1/move", data={"csrf": token, "status": "cancelled"}).status_code == 400
     assert client.post("/orders/1/move", data={"status": "done"}).status_code == 400  # no CSRF
+
+
+def test_delivery_needs_address(client, app, as_role):
+    token = as_role("operator")
+    html = client.post("/orders/new", data=order_data(token, kind="delivery")).get_data(as_text=True)
+    assert "Жеткізу үшін мекенжай керек" in html
+    client.post("/orders/new", data=order_data(token, kind="delivery", address="Абай даңғылы 45"))
+    client.post("/orders/new", data=order_data(token, kind="hall", address="ignored"))
+    with app.app_context():
+        rows = get_db().execute("SELECT kind, address FROM orders ORDER BY id").fetchall()
+        assert [tuple(r) for r in rows] == [("delivery", "Абай даңғылы 45"), ("hall", "")]
+    assert "📍 Абай даңғылы 45" in client.get("/").get_data(as_text=True)
+
+
+def test_courier_flow(client, app, as_role):
+    token = as_role("operator")
+    client.post("/orders/new", data=order_data(token, kind="delivery", address="Төле би 120"))
+    client.post("/logout", data={"csrf": token})
+
+    token = as_role("courier")
+    assert client.get("/").status_code == 403  # courier has no board
+    html = client.get("/deliveries").get_data(as_text=True)
+    assert "Төле би 120" in html and "Асханада дайындалып жатыр" in html
+    client.post("/orders/1/take", data={"csrf": token})  # not ready yet
+    with app.app_context():
+        assert get_db().execute("SELECT courier FROM orders").fetchone()[0] is None
+        get_db().execute("UPDATE orders SET status = 'ready'")
+        get_db().commit()
+    client.post("/orders/1/take", data={"csrf": token})
+    assert "✓ Жеткізілді" in client.get("/deliveries").get_data(as_text=True)
+    client.post("/orders/1/delivered", data={"csrf": token})
+    with app.app_context():
+        o = get_db().execute("SELECT status, courier, done_at FROM orders").fetchone()
+        assert o["status"] == "done" and o["courier"] == "courier" and o["done_at"]
+    assert client.post("/orders/1/delivered", data={"csrf": token}).status_code == 403
+
+
+def test_courier_cannot_deliver_someone_elses_order(client, app, as_role):
+    token = as_role("operator")
+    client.post("/orders/new", data=order_data(token, kind="delivery", address="Төле би 120"))
+    with app.app_context():
+        get_db().execute("UPDATE orders SET status = 'ready', courier = 'other'")
+        get_db().commit()
+    client.post("/logout", data={"csrf": token})
+    token = as_role("courier")
+    assert client.post("/orders/1/delivered", data={"csrf": token}).status_code == 403
+
+
+def test_migration_adds_delivery_columns_and_courier_role(tmp_path):
+    import sqlite3
+
+    from app import create_app
+
+    path = tmp_path / "old.sqlite"
+    old = sqlite3.connect(path)
+    old.executescript("""
+        CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('operator', 'manager', 'admin')),
+          failed INTEGER NOT NULL DEFAULT 0, locked_until TEXT);
+        INSERT INTO users (username, password_hash, role) VALUES ('admin', 'x', 'admin');
+        CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT, created_at TEXT);
+    """)
+    old.close()
+    create_app({"TESTING": True, "DATABASE": str(path)})
+    db = sqlite3.connect(path)
+    assert {"kind", "address", "courier", "done_at"} <= {r[1] for r in db.execute("PRAGMA table_info(orders)")}
+    db.execute("INSERT INTO users (username, password_hash, role) VALUES ('kurier', 'x', 'courier')")
+    assert db.execute("SELECT username FROM users ORDER BY id").fetchall() == [("admin",), ("kurier",)]

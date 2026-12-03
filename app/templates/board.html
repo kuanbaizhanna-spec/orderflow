@@ -21,7 +21,8 @@
     {% for o in orders %}
     <article class="o{% if o.late %} late{% endif %}" draggable="true" data-id="{{ o.id }}">
       <div class="t"><span>{{ o.id|oid }} · {{ o.channel }}</span><span>{% if o.pickup %}алу {{ o.pickup }}{% else %}{{ o.created_at[11:16] }}{% endif %}</span></div>
-      <div class="n">{{ o.client }}</div>
+      <div class="n">{{ o.client }} <span class="tag kind-{{ o.kind }}">{{ {'hall': '🍽', 'pickup': '🛍', 'delivery': '🚚'}[o.kind] }} {{ kinds[o.kind] }}</span></div>
+      {% if o.kind == 'delivery' %}<div class="note">📍 {{ o.address }}{% if o.courier %} · <b>курьер: {{ o.courier }}</b>{% endif %}</div>{% endif %}
       <div class="i">{% for i in o['items'] %}{{ i.name }}{% if i.qty > 1 %} ×{{ i.qty }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</div>
       {% if o.note %}<div class="note">{{ o.note }}</div>{% endif %}
       <div class="t" style="margin-top:6px">
