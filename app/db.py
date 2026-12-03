@@ -65,9 +65,15 @@ def migrate():
         ("kind", "TEXT NOT NULL DEFAULT 'pickup'"),
         ("address", "TEXT NOT NULL DEFAULT ''"),
         ("courier", "TEXT"),
+        ("pay_method", "TEXT"),
+        ("paid_at", "TEXT"),
+        ("paid_by", "TEXT"),
+        ("cash_received", "INTEGER"),
     ]:
         if col not in cols:
             db.execute(f"ALTER TABLE orders ADD COLUMN {col} {ddl}")
+    # Kaspi was removed as a method: it was a cashless payment, so it counts as card
+    db.execute("UPDATE orders SET pay_method = 'card' WHERE pay_method = 'kaspi'")
     users_sql = db.execute("SELECT sql FROM sqlite_master WHERE name = 'users'").fetchone()
     if users_sql and "'courier'" not in users_sql[0]:
         # SQLite cannot change a CHECK constraint in place: rebuild the table with the courier role
@@ -147,15 +153,16 @@ def seed_demo(days=7):
             _, phone = rnd.choice(people)
             # demo shows more deliveries than the real 10% so the courier page is not empty
             kind = rnd.choice(["hall", "hall", "pickup", "delivery", "delivery"])
+            paid = int(status == "done" or rnd.random() < 0.6)
             cur = db.execute(
                 "INSERT INTO orders (client_id, channel, pickup, status, paid, total, created_at, created_by, done_at,"
-                " kind, address) VALUES (?, ?, ?, ?, ?, ?, ?, 'demo', ?, ?, ?)",
+                " kind, address, pay_method, paid_at, paid_by) VALUES (?, ?, ?, ?, ?, ?, ?, 'demo', ?, ?, ?, ?, ?, ?)",
                 (
                     clients[phone],
                     rnd.choice(channels),
                     pickup,
                     status,
-                    int(status == "done" or rnd.random() < 0.6),
+                    paid,
                     total,
                     created.strftime("%Y-%m-%d %H:%M:%S"),
                     (created + timedelta(minutes=rnd.randint(10, 40))).strftime("%Y-%m-%d %H:%M:%S")
@@ -163,6 +170,9 @@ def seed_demo(days=7):
                     else None,
                     kind,
                     rnd.choice(addresses) if kind == "delivery" else "",
+                    rnd.choice(["cash", "card"]) if paid else None,
+                    created.strftime("%Y-%m-%d %H:%M:%S") if paid else None,
+                    "demo" if paid else None,
                 ),
             )
             db.executemany(

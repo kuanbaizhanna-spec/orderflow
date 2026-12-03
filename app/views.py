@@ -17,6 +17,7 @@ STATUS_NAMES = dict(STATUSES) | {"cancelled": "Бас тартылды"}
 FLOW = [s for s, _ in STATUSES]
 CHANNELS = ["WhatsApp", "Instagram", "Телефон", "Келіп берді"]
 KINDS = {"hall": "Залда", "pickup": "Алып кету", "delivery": "Жеткізу"}
+PAY_METHODS = {"cash": "Қолма-қол", "card": "Карта"}
 ITEM_ROWS = 8
 
 
@@ -90,6 +91,7 @@ def board():
         pay=pay,
         active=sum(o["status"] != "done" for o in orders),
         kinds=KINDS,
+        pay_methods=PAY_METHODS,
         late=sum(o["late"] for o in orders),
         flow=FLOW,
     )
@@ -103,7 +105,7 @@ def empty_form():
         "pickup": "",
         "kind": "pickup",
         "address": "",
-        "paid": False,
+        "pay_method": "",
         "note": "",
         "message": "",
         "items": [],
@@ -126,7 +128,7 @@ def new_order():
             pickup=f.get("pickup", "").strip(),
             kind=f.get("kind", ""),
             address=f.get("address", "").strip()[:200],
-            paid=bool(f.get("paid")),
+            pay_method=f.get("pay_method", ""),
             note=f.get("note", "").strip()[:500],
             message=f.get("message", ""),
             items=[
@@ -153,7 +155,14 @@ def new_order():
     shown = min(max(len(form["items"]) + 2, 3), ITEM_ROWS)  # filled rows + 2 empty, not a wall of blanks
     rows = (form["items"] + [{"product_id": "", "qty": 1}] * ITEM_ROWS)[:shown]
     return render_template(
-        "order_form.html", form=form, rows=rows, products=products, channels=CHANNELS, kinds=KINDS, ai=ai
+        "order_form.html",
+        form=form,
+        rows=rows,
+        products=products,
+        channels=CHANNELS,
+        kinds=KINDS,
+        pay_methods=PAY_METHODS,
+        ai=ai,
     )
 
 
@@ -183,6 +192,8 @@ def save_order(form, products):
         errors.append("Алу уақыты СС:ММ форматында болуы керек.")
     if form["channel"] not in CHANNELS:
         errors.append("Арна қате.")
+    if form["pay_method"] not in ("", *PAY_METHODS):
+        errors.append("Төлем тәсілі қате.")
     if form["kind"] not in KINDS:
         errors.append("Тапсырыс түрін таңдаңыз.")
     elif form["kind"] == "delivery" and not form["address"]:
@@ -208,19 +219,22 @@ def save_order(form, products):
     # total is computed from catalog prices on the server, never taken from the form
     total = sum(p["price"] * q for p, q in items)
     order_id = db.execute(
-        "INSERT INTO orders (client_id, channel, pickup, paid, total, note, created_at, created_by, kind, address)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO orders (client_id, channel, pickup, paid, total, note, created_at, created_by, kind, address,"
+        " pay_method, paid_at, paid_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             client_id,
             form["channel"],
             form["pickup"] or None,
-            int(form["paid"]),
+            int(bool(form["pay_method"])),
             total,
             form["note"],
             now(),
             g.user["username"],
             form["kind"],
             form["address"] if form["kind"] == "delivery" else "",
+            form["pay_method"] or None,
+            now() if form["pay_method"] else None,
+            g.user["username"] if form["pay_method"] else None,
         ),
     ).lastrowid
     db.executemany(
@@ -259,14 +273,65 @@ def move(order_id):
     return redirect(url_for("views.board", q=request.form.get("q") or None))
 
 
-@bp.route("/orders/<int:order_id>/pay", methods=("POST",))
-@role_required("operator")
+def back_to(default):
+    nxt = request.values.get("next", "")
+    return nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for(default)
+
+
+@bp.route("/orders/<int:order_id>/pay", methods=("GET", "POST"))
+@role_required("courier")
 def pay(order_id):
     o = get_order(order_id)
-    get_db().execute("UPDATE orders SET paid = ? WHERE id = ?", (int(not o["paid"]), order_id))
-    audit("order_paid" if not o["paid"] else "order_unpaid", oid(order_id))
-    get_db().commit()
-    return redirect(url_for("views.board"))
+    home = "views.deliveries" if g.user["role"] == "courier" else "views.board"
+    # a courier takes money only for the delivery they carry
+    if g.user["role"] == "courier" and o["courier"] != g.user["username"]:
+        abort(403)
+    if o["paid"]:
+        flash(f"{oid(order_id)} бұрын төленген.")
+        return redirect(back_to(home))
+    if o["status"] == "cancelled":
+        abort(400)
+    error = None
+    if request.method == "POST":
+        method = request.form.get("method", "")
+        received = None
+        if method not in PAY_METHODS:
+            error = "Төлем тәсілін таңдаңыз."
+        elif method == "cash":
+            try:
+                received = int(request.form.get("received", ""))
+            except ValueError:
+                received = -1
+            if received < o["total"]:
+                error = f"Клиенттен кемінде {money(o['total'])} алу керек."
+        if not error:
+            get_db().execute(
+                "UPDATE orders SET paid = 1, pay_method = ?, paid_at = ?, paid_by = ?, cash_received = ? WHERE id = ?",
+                (method, now(), g.user["username"], received, order_id),
+            )
+            audit("payment", f"{oid(order_id)} {money(o['total'])} {PAY_METHODS[method]}")
+            get_db().commit()
+            change = f", қайтару: {money(received - o['total'])}" if method == "cash" else ""
+            flash(f"{oid(order_id)}: {money(o['total'])} қабылданды ({PAY_METHODS[method]}){change}.")
+            return redirect(back_to(home))
+    order = orders_with_items("o.id = ?", (order_id,))[0]
+    return render_template("pay.html", o=order, methods=PAY_METHODS, error=error, nxt=back_to(home))
+
+
+@bp.route("/orders/<int:order_id>/unpay", methods=("POST",))
+@role_required("manager")
+def unpay(order_id):
+    o = get_order(order_id)
+    if o["paid"]:
+        get_db().execute(
+            "UPDATE orders SET paid = 0, pay_method = NULL, paid_at = NULL, paid_by = NULL, cash_received = NULL"
+            " WHERE id = ?",
+            (order_id,),
+        )
+        audit("payment_cancel", f"{oid(order_id)} {money(o['total'])} {PAY_METHODS.get(o['pay_method'], '?')}")
+        get_db().commit()
+        flash(f"{oid(order_id)} төлемі жойылды.")
+    return redirect(back_to("views.board"))
 
 
 @bp.route("/orders/<int:order_id>/cancel", methods=("POST",))
@@ -326,6 +391,9 @@ def delivered(order_id):
     o = get_order(order_id)
     if o["courier"] != g.user["username"] or o["status"] == "done":
         abort(403)
+    if not o["paid"]:
+        flash(f"{oid(order_id)}: алдымен төлемді қабылдаңыз.")
+        return redirect(url_for("views.deliveries"))
     get_db().execute("UPDATE orders SET status = 'done', done_at = ? WHERE id = ?", (now(), order_id))
     audit("delivery_done", oid(order_id))
     get_db().commit()
@@ -412,6 +480,10 @@ def build_report(day):
         "products": sorted(products.items(), key=lambda kv: -kv[1]["sum"]),
         "channels": channels,
         "kinds": {name: sum(o["kind"] == k for o in orders) for k, name in KINDS.items()},
+        "methods": {
+            name: sum(o["total"] for o in orders if o["paid"] and o["pay_method"] == k)
+            for k, name in [*PAY_METHODS.items(), (None, "Тәсілі белгісіз")]
+        },
         "ms": (time.perf_counter() - t0) * 1000,
     }
 
@@ -449,7 +521,7 @@ def report_csv():
                 o["channel"],
                 ", ".join(f"{i['name']} x{i['qty']}" for i in o["items"]),
                 o["total"],
-                "Төленді" if o["paid"] else "Жоқ",
+                PAY_METHODS.get(o["pay_method"], "Төленді") if o["paid"] else "Жоқ",
                 STATUS_NAMES[o["status"]],
             ]
         )
@@ -480,6 +552,7 @@ def api_orders():
                     "address",
                     "status",
                     "paid",
+                    "pay_method",
                     "total",
                     "items",
                 )

@@ -23,7 +23,9 @@
       <span class="sum">{{ o.total|money }}</span>
     </div>
     <div class="a">
-      {% if o.courier == g.user.username %}
+      {% if o.courier == g.user.username and not o.paid %}
+      <a class="btn" href="{{ url_for('views.pay', order_id=o.id) }}">💳 Төлем қабылдау</a>
+      {% elif o.courier == g.user.username %}
       <form method="post" action="{{ url_for('views.delivered', order_id=o.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn">✓ Жеткізілді</button></form>
       {% elif o.status == 'ready' and not o.courier %}
       <form method="post" action="{{ url_for('views.take', order_id=o.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn">Мен аламын</button></form>

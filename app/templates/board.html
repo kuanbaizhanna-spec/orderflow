@@ -26,7 +26,7 @@
       <div class="i">{% for i in o['items'] %}{{ i.name }}{% if i.qty > 1 %} ×{{ i.qty }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</div>
       {% if o.note %}<div class="note">{{ o.note }}</div>{% endif %}
       <div class="t" style="margin-top:6px">
-        <span class="tag {{ 'ok' if o.paid else 'no' }}">{{ 'Төленді' if o.paid else 'Төленбеген' }}</span>
+        <span class="tag {{ 'ok' if o.paid else 'no' }}">{{ ('Төленді · ' ~ pay_methods.get(o.pay_method, '?')) if o.paid else 'Төленбеген' }}</span>
         <span class="sum">{{ o.total|money }}</span>
       </div>
       <div class="a noprint">
@@ -36,7 +36,8 @@
         {% if status != 'done' %}
         <form method="post" action="{{ url_for('views.move', order_id=o.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="dir" value="next"><button class="btn s">{{ columns[flow.index(status) + 1][1] }} →</button></form>
         {% endif %}
-        <form method="post" action="{{ url_for('views.pay', order_id=o.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn g s">{{ 'Төлемді алу' if o.paid else 'Төленді' }}</button></form>
+        {% if not o.paid %}<a class="btn g s" href="{{ url_for('views.pay', order_id=o.id) }}">💳 Төлем</a>
+        {% elif can('manager') %}<form method="post" action="{{ url_for('views.unpay', order_id=o.id) }}" onsubmit="return confirm('{{ o.id|oid }} төлемін жою керек пе?')"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn g s">Төлемді жою</button></form>{% endif %}
         {% if can('manager') and status != 'done' %}
         <form method="post" action="{{ url_for('views.cancel', order_id=o.id) }}" onsubmit="return confirm('{{ o.id|oid }} тапсырысынан бас тарту?')"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn r s">Бас тарту</button></form>
         {% endif %}

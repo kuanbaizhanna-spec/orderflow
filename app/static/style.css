@@ -65,3 +65,4 @@ details summary{cursor:pointer;font-weight:600;margin-bottom:4px}
 .tag.kind-delivery{background:light-dark(#e3ecfb,#18243a);color:light-dark(#2456a6,#9bbcf0)}
 .dl{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}.dl .addr{font-weight:700;margin-top:4px}
 .o.mine{border-color:var(--acc);box-shadow:inset 4px 0 0 var(--acc)}
+.paybox{max-width:520px}.paybox table{background:none}.due{font-size:22px;margin:12px 0}.change{font-size:20px;margin:10px 0 0}

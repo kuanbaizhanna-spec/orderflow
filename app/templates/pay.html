@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Төлем {{ o.id|oid }}{% endblock %}
+{% block content %}
+<p><a href="{{ nxt }}">← Артқа</a></p>
+<h1>💳 Төлем қабылдау · {{ o.id|oid }}</h1>
+<p class="sub">{{ o.client }}{% if o.phone %} · {{ o.phone }}{% endif %}</p>
+<form method="post" class="panel paybox">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <input type="hidden" name="next" value="{{ nxt }}">
+  <table>
+    <tbody>
+    {% for i in o['items'] %}<tr><td>{{ i.name }} ×{{ i.qty }}</td><td class="num">{{ (i.price * i.qty)|money }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  <div class="due">Төлеуге: <b>{{ o.total|money }}</b></div>
+  {% if error %}<ul class="flash" role="alert"><li>{{ error }}</li></ul>{% endif %}
+  <fieldset class="kinds">
+    <legend>Төлем тәсілі</legend>
+    {% for k, label in methods.items() %}
+    <label class="kind"><input type="radio" name="method" value="{{ k }}" required{% if request.form.method == k %} checked{% endif %}> {{ {'cash': '💵', 'card': '💳'}[k] }} {{ label }}</label>
+    {% endfor %}
+  </fieldset>
+  <div id="cash" hidden>
+    <label for="rc">Клиент берген сома, ₸</label>
+    <input id="rc" name="received" type="number" min="{{ o.total }}" step="1" value="{{ request.form.received }}" inputmode="numeric">
+    <div class="row" style="gap:6px;margin-top:8px">
+      {% for v in [o.total, 5000, 10000, 20000] if v >= o.total %}<button type="button" class="btn g s" data-v="{{ v }}">{{ v|money }}</button>{% endfor %}
+    </div>
+    <p class="change">Қайтару: <b id="chg">—</b></p>
+  </div>
+  <button class="btn" style="width:100%;margin-top:8px">Төлемді растау</button>
+</form>
+<script>
+{
+  const total = {{ o.total }}, cash = document.getElementById('cash');
+  const rc = document.getElementById('rc'), chg = document.getElementById('chg');
+  const fmt = n => n.toLocaleString('ru-RU').replace(/ |,/g, ' ') + ' ₸';
+  const sync = () => {
+    const m = document.querySelector('input[name=method]:checked')?.value;
+    cash.hidden = m !== 'cash'; rc.required = m === 'cash';
+    const v = +rc.value;
+    chg.textContent = !rc.value ? '—' : v < total ? 'жетпейді: ' + fmt(total - v) : fmt(v - total);
+    chg.style.color = rc.value && v < total ? 'var(--bad)' : '';
+  };
+  document.querySelectorAll('[data-v]').forEach(b => b.addEventListener('click', () => { rc.value = b.dataset.v; sync(); }));
+  document.querySelector('.paybox').addEventListener('input', sync);
+  document.querySelector('.paybox').addEventListener('change', sync);
+  sync();
+}
+</script>
+{% endblock %}

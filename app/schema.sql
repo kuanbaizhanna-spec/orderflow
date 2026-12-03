@@ -37,7 +37,11 @@ CREATE TABLE IF NOT EXISTS orders (
   done_at TEXT,
   kind TEXT NOT NULL DEFAULT 'pickup' CHECK (kind IN ('hall', 'pickup', 'delivery')),
   address TEXT NOT NULL DEFAULT '',
-  courier TEXT
+  courier TEXT,
+  pay_method TEXT CHECK (pay_method IN ('cash', 'card')),
+  paid_at TEXT,
+  paid_by TEXT,
+  cash_received INTEGER
 );
 
 -- name/price are copied so old orders keep their price after catalog changes

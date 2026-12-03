@@ -78,7 +78,7 @@ def test_status_flow_and_payment(client, app, as_role):
         with app.app_context():
             assert get_db().execute("SELECT status FROM orders").fetchone()[0] == expected
     client.post("/orders/1/move", data={"csrf": token, "dir": "prev"})
-    client.post("/orders/1/pay", data={"csrf": token})
+    client.post("/orders/1/pay", data={"csrf": token, "method": "card"})
     with app.app_context():
         assert tuple(get_db().execute("SELECT status, paid FROM orders").fetchone()) == ("ready", 1)
     assert client.post("/orders/42/pay", data={"csrf": token}).status_code == 404
@@ -97,7 +97,7 @@ def test_cancel_needs_manager(client, app, as_role):
 
 def test_report_counts_only_handed_over_orders(client, as_role):
     token = as_role("manager")
-    client.post("/orders/new", data=order_data(token, paid="1"))  # OF-0001, 3200, paid
+    client.post("/orders/new", data=order_data(token, pay_method="cash"))  # OF-0001, 3200, paid
     client.post("/orders/new", data=order_data(token, product_id=["8"], qty=["3"]))  # OF-0002, 1800
     html = client.get("/reports").get_data(as_text=True)
     assert "<b>0</b><span>берілген" in html and "<b>2</b><span>әлі жұмыста · 5 000 ₸" in html
@@ -213,6 +213,11 @@ def test_courier_flow(client, app, as_role):
         get_db().execute("UPDATE orders SET status = 'ready'")
         get_db().commit()
     client.post("/orders/1/take", data={"csrf": token})
+    assert "💳 Төлем қабылдау" in client.get("/deliveries").get_data(as_text=True)
+    client.post("/orders/1/delivered", data={"csrf": token})  # not paid yet: refused
+    with app.app_context():
+        assert get_db().execute("SELECT status FROM orders").fetchone()[0] == "ready"
+    client.post("/orders/1/pay", data={"csrf": token, "method": "cash", "received": "5000"})
     assert "✓ Жеткізілді" in client.get("/deliveries").get_data(as_text=True)
     client.post("/orders/1/delivered", data={"csrf": token})
     with app.app_context():
@@ -249,6 +254,74 @@ def test_migration_adds_delivery_columns_and_courier_role(tmp_path):
     old.close()
     create_app({"TESTING": True, "DATABASE": str(path)})
     db = sqlite3.connect(path)
-    assert {"kind", "address", "courier", "done_at"} <= {r[1] for r in db.execute("PRAGMA table_info(orders)")}
+    assert {"kind", "address", "courier", "done_at", "pay_method", "paid_at", "cash_received"} <= {
+        r[1] for r in db.execute("PRAGMA table_info(orders)")
+    }
     db.execute("INSERT INTO users (username, password_hash, role) VALUES ('kurier', 'x', 'courier')")
     assert db.execute("SELECT username FROM users ORDER BY id").fetchall() == [("admin",), ("kurier",)]
+
+
+def test_payment_methods_and_cash_change(client, app, as_role):
+    token = as_role("operator")
+    client.post("/orders/new", data=order_data(token))  # 3200
+    assert "Төлеуге: <b>3 200 ₸</b>" in client.get("/orders/1/pay").get_data(as_text=True)
+    html = client.post("/orders/1/pay", data={"csrf": token, "method": "cash", "received": "3000"}).get_data(
+        as_text=True
+    )
+    assert "кемінде 3 200 ₸" in html
+    html = client.post("/orders/1/pay", data={"csrf": token, "method": "bitcoin"}).get_data(as_text=True)
+    assert "Төлем тәсілін таңдаңыз" in html
+    r = client.post("/orders/1/pay", data={"csrf": token, "method": "cash", "received": "5000"}, follow_redirects=True)
+    assert "қайтару: 1 800 ₸" in r.get_data(as_text=True)
+    with app.app_context():
+        o = get_db().execute("SELECT * FROM orders").fetchone()
+        assert (o["paid"], o["pay_method"], o["paid_by"], o["cash_received"]) == (1, "cash", "operator", 5000)
+    assert "Төленді · Қолма-қол" in client.get("/").get_data(as_text=True)
+    assert "бұрын төленген" in client.get("/orders/1/pay", follow_redirects=True).get_data(as_text=True)
+
+
+def test_only_manager_cancels_payment(client, app, as_role):
+    token = as_role("operator")
+    client.post("/orders/new", data=order_data(token, pay_method="card"))
+    assert client.post("/orders/1/unpay", data={"csrf": token}).status_code == 403
+    client.post("/logout", data={"csrf": token})
+    token = as_role("manager")
+    client.post("/orders/1/unpay", data={"csrf": token})
+    with app.app_context():
+        o = get_db().execute("SELECT paid, pay_method, paid_at FROM orders").fetchone()
+        assert tuple(o) == (0, None, None)
+        assert get_db().execute("SELECT COUNT(*) FROM audit WHERE action = 'payment_cancel'").fetchone()[0] == 1
+
+
+def test_courier_cannot_take_money_for_other_orders(client, app, as_role):
+    token = as_role("operator")
+    client.post("/orders/new", data=order_data(token, kind="delivery", address="Төле би 120"))
+    client.post("/logout", data={"csrf": token})
+    token = as_role("courier")
+    assert client.get("/orders/1/pay").status_code == 403
+
+
+def test_report_cash_desk_by_method(client, as_role):
+    token = as_role("manager")
+    client.post("/orders/new", data=order_data(token, pay_method="cash"))  # 3200
+    client.post("/orders/new", data=order_data(token, pay_method="card", product_id=["8"], qty=["3"]))  # 1800
+    for i in (1, 2):
+        client.post(f"/orders/{i}/move", data={"csrf": token, "status": "done"})
+    html = client.get("/reports").get_data(as_text=True)
+    assert "<b>3 200 ₸</b><span>Қолма-қол" in html and "<b>1 800 ₸</b><span>Карта" in html
+    assert "Қолма-қол" in client.get("/reports.csv").get_data(as_text=True)
+
+
+def test_old_kaspi_payments_become_card(tmp_path):
+    import sqlite3
+
+    from app import create_app
+
+    path = tmp_path / "k.sqlite"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT, created_at TEXT, pay_method TEXT)")
+    old.execute("INSERT INTO orders VALUES (1, 'done', '2026-12-01 10:00:00', 'kaspi')")
+    old.commit()
+    old.close()
+    create_app({"TESTING": True, "DATABASE": str(path)})
+    assert sqlite3.connect(path).execute("SELECT pay_method FROM orders").fetchone()[0] == "card"
