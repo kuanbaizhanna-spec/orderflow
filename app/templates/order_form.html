@@ -2,36 +2,83 @@
 {% block title %}Жаңа тапсырыс{% endblock %}
 {% block content %}
 <h1>Жаңа тапсырыс</h1>
-<p class="sub">Клиент хабарламасын қойыңыз — AI-көмекші өрістерді толтырады. Оператор тексеріп, сақтайды.</p>
+<p class="sub">Клиенттің WhatsApp/Instagram хабарламасын қойыңыз — AI-көмекші тапсырысты өзі толтырады. Сіз тек тексеріп, сақтайсыз.</p>
 <form method="post" class="grid2">
   <input type="hidden" name="csrf" value="{{ csrf_token() }}">
   <div class="panel ai">
-    <label for="msg">Клиент хабарламасы (WhatsApp / Instagram)</label>
-    <textarea id="msg" name="message" placeholder="Мысалы: Сәлем, 2 латте мен круассан, 15:00-де аламын, Айгерім">{{ form.message }}</textarea>
-    <p><button class="btn" name="action" value="parse">AI: талдау</button></p>
-    <p class="note">Ереже негізіндегі baseline: тауар, саны, уақыт, телефон, аты. Мәтін серверден шықпайды. Нәтижені әрқашан адам растайды.</p>
+    <h2 class="step"><span>1</span> Хабарламаны қойыңыз</h2>
+    <textarea id="msg" name="message" aria-label="Клиент хабарламасы" placeholder="Мысалы: Сәлем, 2 латте мен круассан, 15:00-де аламын, Айгерім">{{ form.message }}</textarea>
+    <p class="note" style="margin:8px 0 4px">Немесе дайын мысалды таңдаңыз:</p>
+    <div class="row">
+      <button type="button" class="btn g s" data-example="Сәлем, 2 латте мен круассан, 15:00-де аламын, Айгерім +7 701 111 22 33">Қазақша</button>
+      <button type="button" class="btn g s" data-example="Здравствуйте! Два капучино и чизкейк на 9.30, Марат +7 701 123 45 67">Орысша</button>
+      <button type="button" class="btn g s" data-example="салем, үш американо, сэндвич х2, 13:15 ке, атым Ерлан 87075554433">Сан сөзбен</button>
+    </div>
+    <p><button class="btn" name="action" value="parse" style="width:100%">✨ AI: хабарламадан толтыру</button></p>
+
+    {% if ai %}
+    <div class="airesult" role="status">
+      <b>AI мыналарды тапты:</b>
+      <ul>
+        <li class="{{ 'ok' if ai.name else 'miss' }}">Клиент: <b>{{ ai.name or 'табылмады — қолмен жазыңыз' }}</b></li>
+        <li class="{{ 'ok' if ai.phone else 'miss' }}">Телефон: <b>{{ ai.phone or 'табылмады' }}</b></li>
+        <li class="{{ 'ok' if ai.pickup else 'miss' }}">Алу уақыты: <b>{{ ai.pickup or 'табылмады' }}</b></li>
+        <li class="{{ 'ok' if ai['items'] else 'miss' }}">Тауарлар: <b>{% for n, q in ai['items'] %}{{ n }} ×{{ q }}{% if not loop.last %}, {% endif %}{% else %}табылмады — қолмен таңдаңыз{% endfor %}</b></li>
+      </ul>
+      {% if ai['items'] %}<p style="margin:6px 0 0">Сома: <b>{{ ai.total|money }}</b></p>{% endif %}
+    </div>
+    {% endif %}
+
+    <details class="note" style="margin-top:12px">
+      <summary>AI қалай жұмыс істейді?</summary>
+      Хабарламадан каталогтағы тауар атауларын (латте, капучино...), санын (2, екі, два, х2), уақытты (15:00), телефонды және клиент атын іздейді.
+      Мәтін сыртқы сервиске жіберілмейді. Қате болса, оң жақта түзетесіз — соңғы шешім әрқашан операторда.
+      Жаңа сөз үйрету үшін: Каталог → «AI кілт сөздері».
+    </details>
   </div>
+
   <div class="panel">
+    <h2 class="step"><span>2</span> Тексеріп, сақтаңыз</h2>
+    {% if ai %}<p class="note" style="margin-top:0">Қызғылт сары өрістерді AI толтырды — тексеріңіз.</p>{% endif %}
     <div class="f2">
-      <div><label for="fn">Клиент аты</label><input id="fn" name="name" value="{{ form.name }}" maxlength="80"></div>
-      <div><label for="fp">Телефон</label><input id="fp" name="phone" inputmode="tel" value="{{ form.phone }}" placeholder="+7 7xx xxx xx xx"></div>
+      <div><label for="fn">Клиент аты</label><input id="fn" name="name" value="{{ form.name }}" maxlength="80"{% if ai and ai.name %} class="filled"{% endif %}></div>
+      <div><label for="fp">Телефон</label><input id="fp" name="phone" inputmode="tel" value="{{ form.phone }}" placeholder="+7 7xx xxx xx xx"{% if ai and ai.phone %} class="filled"{% endif %}></div>
       <div><label for="fc">Арна</label><select id="fc" name="channel">{% for c in channels %}<option{% if c == form.channel %} selected{% endif %}>{{ c }}</option>{% endfor %}</select></div>
-      <div><label for="ft">Алу уақыты</label><input id="ft" name="pickup" type="time" value="{{ form.pickup }}"></div>
+      <div><label for="ft">Алу уақыты</label><input id="ft" name="pickup" type="time" value="{{ form.pickup }}"{% if ai and ai.pickup %} class="filled"{% endif %}></div>
     </div>
     <label>Тауарлар</label>
     {% for r in rows %}
     <div class="it">
-      <select name="product_id" aria-label="Тауар {{ loop.index }}">
-        <option value="">—</option>
-        {% for p in products %}<option value="{{ p.id }}"{% if r.product_id|string == p.id|string %} selected{% endif %}>{{ p.name }} — {{ p.price|money }}</option>{% endfor %}
+      <select name="product_id" aria-label="Тауар {{ loop.index }}"{% if ai and r.product_id %} class="filled"{% endif %}>
+        <option value="" data-price="0">— тауар таңдаңыз —</option>
+        {% for p in products %}<option value="{{ p.id }}" data-price="{{ p.price }}"{% if r.product_id|string == p.id|string %} selected{% endif %}>{{ p.name }} — {{ p.price|money }}</option>{% endfor %}
       </select>
-      <input name="qty" type="number" min="1" max="99" value="{{ r.qty }}" aria-label="Саны {{ loop.index }}">
+      <input name="qty" type="number" min="1" max="99" value="{{ r.qty }}" aria-label="Саны {{ loop.index }}"{% if ai and r.product_id %} class="filled"{% endif %}>
     </div>
     {% endfor %}
+    <div class="total">Барлығы: <span id="total">0 ₸</span></div>
     <label class="check"><input type="checkbox" name="paid" value="1"{% if form.paid %} checked{% endif %}> Төленді</label>
-    <label for="fnote">Ескертпе</label><input id="fnote" name="note" value="{{ form.note }}" maxlength="500">
-    <p class="note">Сома каталогтағы баға бойынша серверде есептеледі.</p>
-    <div class="row"><button class="btn" name="action" value="save">Сақтау</button><a class="btn g" href="{{ url_for('views.new_order') }}">Тазарту</a></div>
+    <label for="fnote">Ескертпе</label><input id="fnote" name="note" value="{{ form.note }}" maxlength="500" placeholder="Мысалы: қантсыз, сүті бөлек">
+    <div class="row" style="margin-top:14px"><button class="btn" name="action" value="save">Сақтау</button><a class="btn g" href="{{ url_for('views.new_order') }}">Тазарту</a></div>
   </div>
 </form>
+<script>
+{
+  const msg = document.getElementById('msg');
+  document.querySelectorAll('[data-example]').forEach(b => b.addEventListener('click', () => { msg.value = b.dataset.example; msg.focus(); }));
+  // live total for the operator; the server recalculates it from catalog prices on save
+  const total = document.getElementById('total');
+  const recalc = () => {
+    let sum = 0;
+    document.querySelectorAll('.it').forEach(row => {
+      const opt = row.querySelector('select').selectedOptions[0];
+      sum += (+opt.dataset.price || 0) * (+row.querySelector('input').value || 0);
+    });
+    total.textContent = sum.toLocaleString('ru-RU').replace(/ |,/g, ' ') + ' ₸';
+  };
+  document.querySelector('form.grid2').addEventListener('input', recalc);
+  document.querySelector('form.grid2').addEventListener('change', recalc);
+  recalc();
+}
+</script>
 {% endblock %}

@@ -16,7 +16,7 @@ STATUSES = [("new", "Жаңа"), ("cooking", "Дайындалуда"), ("ready"
 STATUS_NAMES = dict(STATUSES) | {"cancelled": "Бас тартылды"}
 FLOW = [s for s, _ in STATUSES]
 CHANNELS = ["WhatsApp", "Instagram", "Телефон", "Келіп берді"]
-ITEM_ROWS = 6
+ITEM_ROWS = 8
 
 
 @bp.app_template_filter("money")
@@ -112,6 +112,7 @@ def new_order():
     db = get_db()
     products = db.execute("SELECT * FROM products WHERE active = 1 ORDER BY id").fetchall()
     form = empty_form()
+    ai = None
     if request.method == "POST":
         f = request.form
         form.update(
@@ -131,13 +132,10 @@ def new_order():
         if f.get("action") == "parse":
             draft = parse_message(form["message"], products)
             form.update({k: v for k, v in draft.items() if v})
-            found = len(draft["items"])
-            flash(
-                f"AI: {found} тауар табылды. Тексеріп, «Сақтау» басыңыз."
-                if found
-                else "AI: тауар табылмады, қолмен толтырыңыз."
-            )
-            audit("ai_parse", f"items={found}")
+            by_id = {p["id"]: p for p in products}
+            ai = dict(draft, items=[(by_id[i["product_id"]]["name"], i["qty"]) for i in draft["items"]])
+            ai["total"] = sum(by_id[i["product_id"]]["price"] * i["qty"] for i in draft["items"])
+            audit("ai_parse", f"items={len(draft['items'])}")
             db.commit()
         else:
             errors, order_id = save_order(form, {p["id"]: p for p in products})
@@ -146,8 +144,9 @@ def new_order():
                 return redirect(url_for("views.board"))
             for e in errors:
                 flash(e)
-    rows = (form["items"] + [{"product_id": "", "qty": 1}] * ITEM_ROWS)[:ITEM_ROWS]
-    return render_template("order_form.html", form=form, rows=rows, products=products, channels=CHANNELS)
+    shown = min(max(len(form["items"]) + 2, 3), ITEM_ROWS)  # filled rows + 2 empty, not a wall of blanks
+    rows = (form["items"] + [{"product_id": "", "qty": 1}] * ITEM_ROWS)[:shown]
+    return render_template("order_form.html", form=form, rows=rows, products=products, channels=CHANNELS, ai=ai)
 
 
 def save_order(form, products):

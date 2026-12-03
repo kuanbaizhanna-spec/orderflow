@@ -64,9 +64,9 @@ def test_ai_parse_fills_form(client, as_role):
     html = client.post(
         "/orders/new", data={"csrf": token, "action": "parse", "message": "Сәлем, 2 латте, 15:30, Дана"}
     ).get_data(as_text=True)
-    assert "AI: 1 тауар табылды" in html
+    assert "AI мыналарды тапты" in html and "Латте ×2" in html and "2 400 ₸" in html
     assert 'value="Дана"' in html and 'value="15:30"' in html
-    assert '<option value="1" selected>' in html
+    assert '<option value="1" data-price="1200" selected>' in html
 
 
 def test_status_flow_and_payment(client, app, as_role):
