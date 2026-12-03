@@ -48,6 +48,18 @@ def audit(action, details=""):
 def init_db():
     with current_app.open_resource("schema.sql") as f:
         get_db().executescript(f.read().decode("utf-8"))
+    migrate()
+
+
+def migrate():
+    """Add columns that older databases do not have yet."""
+    db = get_db()
+    cols = {r[1] for r in db.execute("PRAGMA table_info(orders)")}
+    if cols and "done_at" not in cols:
+        db.execute("ALTER TABLE orders ADD COLUMN done_at TEXT")
+        # old handed-over orders: best guess is the creation time
+        db.execute("UPDATE orders SET done_at = created_at WHERE status = 'done'")
+        db.commit()
 
 
 def seed_base(password):
@@ -102,8 +114,8 @@ def seed_demo(days=7):
             total = sum(p["price"] * q for p, q in picked.values())
             _, phone = rnd.choice(people)
             cur = db.execute(
-                "INSERT INTO orders (client_id, channel, pickup, status, paid, total, created_at, created_by)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, 'demo')",
+                "INSERT INTO orders (client_id, channel, pickup, status, paid, total, created_at, created_by, done_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, 'demo', ?)",
                 (
                     clients[phone],
                     rnd.choice(channels),
@@ -112,6 +124,9 @@ def seed_demo(days=7):
                     int(status == "done" or rnd.random() < 0.6),
                     total,
                     created.strftime("%Y-%m-%d %H:%M:%S"),
+                    (created + timedelta(minutes=rnd.randint(10, 40))).strftime("%Y-%m-%d %H:%M:%S")
+                    if status == "done"
+                    else None,
                 ),
             )
             db.executemany(
@@ -145,5 +160,7 @@ def seed_command(demo):
 
 def init_app(app):
     app.teardown_appcontext(close_db)
+    with app.app_context():
+        migrate()
     app.cli.add_command(init_db_command)
     app.cli.add_command(seed_command)

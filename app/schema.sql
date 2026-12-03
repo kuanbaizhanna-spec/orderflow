@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS orders (
   total INTEGER NOT NULL,
   note TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
-  created_by TEXT NOT NULL
+  created_by TEXT NOT NULL,
+  done_at TEXT
 );
 
 -- name/price are copied so old orders keep their price after catalog changes

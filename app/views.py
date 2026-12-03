@@ -235,7 +235,11 @@ def move(order_id):
         abort(400)
     new = target or FLOW[min(max(FLOW.index(o["status"]) + step, 0), len(FLOW) - 1)]
     if new != o["status"]:
-        get_db().execute("UPDATE orders SET status = ? WHERE id = ?", (new, order_id))
+        # done_at drives the daily report: set when handed over, cleared if moved back
+        get_db().execute(
+            "UPDATE orders SET status = ?, done_at = ? WHERE id = ?",
+            (new, now() if new == "done" else None, order_id),
+        )
         audit("order_status", f"{oid(order_id)} {o['status']}→{new}")
         get_db().commit()
     return redirect(url_for("views.board", q=request.form.get("q") or None))
@@ -316,8 +320,10 @@ def catalog():
 
 
 def build_report(day):
+    """Revenue counts only orders handed over (status done) on that day."""
     t0 = time.perf_counter()
-    orders = orders_with_items("date(o.created_at) = ? AND o.status != 'cancelled'", (day,))
+    orders = orders_with_items("o.status = 'done' AND date(o.done_at) = ?", (day,))
+    active = orders_with_items("o.status IN ('new', 'cooking', 'ready') AND date(o.created_at) = ?", (day,))
     products, channels = {}, {c: 0 for c in CHANNELS}
     for o in orders:
         channels[o["channel"]] = channels.get(o["channel"], 0) + 1
@@ -334,7 +340,8 @@ def build_report(day):
         "paid": paid,
         "debt": revenue - paid,
         "avg": revenue // len(orders) if orders else 0,
-        "done": sum(o["status"] == "done" for o in orders),
+        "active": len(active),
+        "active_sum": sum(o["total"] for o in active),
         "products": sorted(products.items(), key=lambda kv: -kv[1]["sum"]),
         "channels": channels,
         "ms": (time.perf_counter() - t0) * 1000,
@@ -354,7 +361,7 @@ def report_day():
 @role_required("manager")
 def report():
     day = report_day()
-    return render_template("report.html", r=build_report(day), day=day)
+    return render_template("report.html", r=build_report(day), day=day, today=date.today().isoformat())
 
 
 @bp.route("/reports.csv")
@@ -363,12 +370,12 @@ def report_csv():
     day = report_day()
     buf = io.StringIO()
     w = csv.writer(buf, delimiter=";")
-    w.writerow(["ID", "Уақыт", "Клиент", "Телефон", "Арна", "Тауарлар", "Сома", "Төлем", "Мәртебе"])
+    w.writerow(["ID", "Берілді", "Клиент", "Телефон", "Арна", "Тауарлар", "Сома", "Төлем", "Мәртебе"])
     for o in build_report(day)["orders"]:
         w.writerow(
             [
                 oid(o["id"]),
-                o["created_at"][11:16],
+                o["done_at"][11:16],
                 o["client"],
                 o["phone"] or "",
                 o["channel"],

@@ -94,17 +94,44 @@ def test_cancel_needs_manager(client, app, as_role):
         assert get_db().execute("SELECT status FROM orders").fetchone()[0] == "cancelled"
 
 
-def test_report_and_csv(client, as_role):
+def test_report_counts_only_handed_over_orders(client, as_role):
     token = as_role("manager")
-    client.post("/orders/new", data=order_data(token, paid="1"))
-    client.post("/orders/new", data=order_data(token, product_id=["8"], qty=["3"]))
+    client.post("/orders/new", data=order_data(token, paid="1"))  # OF-0001, 3200, paid
+    client.post("/orders/new", data=order_data(token, product_id=["8"], qty=["3"]))  # OF-0002, 1800
     html = client.get("/reports").get_data(as_text=True)
-    assert "5 000 ₸" in html  # revenue 3200 + 1800
-    assert "3 200 ₸" in html  # paid
-    r = client.get(f"/reports.csv?date={date.today()}")
-    text = r.get_data(as_text=True)
-    assert r.mimetype == "text/csv" and text.count("\n") == 3 and "Латте x2" in text
+    assert "<b>0</b><span>берілген" in html and "<b>2</b><span>әлі жұмыста · 5 000 ₸" in html
+
+    client.post("/orders/1/move", data={"csrf": token, "status": "done"})
+    html = client.get("/reports").get_data(as_text=True)
+    assert "<b>1</b><span>берілген" in html and "<b>3 200 ₸</b><span>түсім" in html
+    assert "<b>1</b><span>әлі жұмыста · 1 800 ₸" in html
+
+    client.post("/orders/2/move", data={"csrf": token, "status": "done"})
+    html = client.get("/reports").get_data(as_text=True)
+    assert "<b>5 000 ₸</b><span>түсім" in html and "<b>1 800 ₸</b><span>төленбеген" in html
+
+    client.post("/orders/2/move", data={"csrf": token, "dir": "prev"})  # moved back: leaves the report
+    assert "<b>3 200 ₸</b><span>түсім" in client.get("/reports").get_data(as_text=True)
+
+    text = client.get(f"/reports.csv?date={date.today()}").get_data(as_text=True)
+    assert text.count("\n") == 2 and "OF-0001" in text and "OF-0002" not in text
     assert client.get("/reports?date=bad").status_code == 400
+
+
+def test_migration_adds_done_at(tmp_path):
+    import sqlite3
+
+    from app import create_app
+
+    path = tmp_path / "old.sqlite"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT, created_at TEXT)")
+    old.execute("INSERT INTO orders VALUES (1, 'done', '2026-12-01 10:00:00'), (2, 'new', '2026-12-01 11:00:00')")
+    old.commit()
+    old.close()
+    create_app({"TESTING": True, "DATABASE": str(path)})
+    rows = sqlite3.connect(path).execute("SELECT id, done_at FROM orders ORDER BY id").fetchall()
+    assert rows == [(1, "2026-12-01 10:00:00"), (2, None)]
 
 
 def test_catalog_price_change_keeps_old_orders(client, app, as_role):
