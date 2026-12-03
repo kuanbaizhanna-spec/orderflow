@@ -150,8 +150,7 @@ def new_order():
             errors, order_id = save_order(form, {p["id"]: p for p in products})
             if not errors:
                 if form["pay_method"]:
-                    flash(f"{oid(order_id)} сақталды. Енді төлемді қабылдаңыз.")
-                    return redirect(url_for("views.pay", order_id=order_id, method=form["pay_method"]))
+                    return redirect(url_for("views.receipt", order_id=order_id))
                 flash(f"{oid(order_id)} тапсырысы сақталды. Төлем кейін қабылданады.")
                 return redirect(url_for("views.board"))
             for e in errors:
@@ -204,6 +203,16 @@ def save_order(form, products):
         errors.append("Жеткізу үшін мекенжай керек.")
     if errors:
         return errors, None
+    # total is computed from catalog prices on the server, never taken from the form
+    total = sum(p["price"] * q for p, q in items)
+    payment = None
+    if form["pay_method"]:
+        try:
+            payment = take_payment(form["pay_method"], request.form, total)
+        except ValueError as exc:
+            audit("payment_declined", f"жаңа тапсырыс: {exc}")
+            get_db().commit()
+            return [str(exc)], None
 
     db = get_db()
     client = (
@@ -220,8 +229,6 @@ def save_order(form, products):
             "INSERT INTO clients (name, phone, created_at) VALUES (?, ?, ?)",
             (form["name"] or phone, phone or None, now()),
         ).lastrowid
-    # total is computed from catalog prices on the server, never taken from the form
-    total = sum(p["price"] * q for p, q in items)
     order_id = db.execute(
         "INSERT INTO orders (client_id, channel, pickup, paid, total, note, created_at, created_by, kind, address)"
         " VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
@@ -242,6 +249,8 @@ def save_order(form, products):
         [(order_id, p["id"], p["name"], p["price"], q) for p, q in items],
     )
     audit("order_create", f"{oid(order_id)} total={total}")
+    if payment:
+        save_payment(order_id, form["pay_method"], total, *payment)
     db.commit()
     return [], order_id
 
@@ -306,6 +315,33 @@ def charge_card(number, expiry, cvv, amount):
     return digits[-4:], f"{secrets.randbelow(10**6):06d}"
 
 
+def take_payment(method, values, total):
+    """Cash: checks the amount given; card: charges it. Returns (received, last4, auth) or raises ValueError."""
+    if method not in PAY_METHODS:
+        raise ValueError("Төлем тәсілін таңдаңыз.")
+    if method == "card":
+        return None, *charge_card(
+            values.get("card_number", ""), values.get("card_expiry", ""), values.get("card_cvv", ""), total
+        )
+    try:
+        received = int(values.get("received", ""))
+    except ValueError:
+        received = -1
+    if received < total:
+        raise ValueError(f"Клиенттен кемінде {money(total)} алу керек.")
+    return received, None, None
+
+
+def save_payment(order_id, method, total, received, last4, auth):
+    get_db().execute(
+        "UPDATE orders SET paid = 1, pay_method = ?, paid_at = ?, paid_by = ?, cash_received = ?,"
+        " card_last4 = ?, auth_code = ? WHERE id = ?",
+        (method, now(), g.user["username"], received, last4, auth, order_id),
+    )
+    card = f" ****{last4}, код {auth}" if last4 else ""
+    audit("payment", f"{oid(order_id)} {money(total)} {PAY_METHODS[method]}{card}")
+
+
 @bp.route("/orders/<int:order_id>/pay", methods=("GET", "POST"))
 @role_required("courier")
 def pay(order_id):
@@ -322,36 +358,14 @@ def pay(order_id):
     error = None
     if request.method == "POST":
         method = request.form.get("method", "")
-        received = last4 = auth = None
-        if method not in PAY_METHODS:
-            error = "Төлем тәсілін таңдаңыз."
-        elif method == "cash":
-            try:
-                received = int(request.form.get("received", ""))
-            except ValueError:
-                received = -1
-            if received < o["total"]:
-                error = f"Клиенттен кемінде {money(o['total'])} алу керек."
-        else:
-            try:
-                last4, auth = charge_card(
-                    request.form.get("card_number", ""),
-                    request.form.get("card_expiry", ""),
-                    request.form.get("card_cvv", ""),
-                    o["total"],
-                )
-            except ValueError as e:
-                error = str(e)
-                audit("payment_declined", f"{oid(order_id)} {error}")
-                get_db().commit()
+        try:
+            payment = take_payment(method, request.form, o["total"])
+        except ValueError as exc:
+            error = str(exc)
+            audit("payment_declined", f"{oid(order_id)} {error}")
+            get_db().commit()
         if not error:
-            get_db().execute(
-                "UPDATE orders SET paid = 1, pay_method = ?, paid_at = ?, paid_by = ?, cash_received = ?,"
-                " card_last4 = ?, auth_code = ? WHERE id = ?",
-                (method, now(), g.user["username"], received, last4, auth, order_id),
-            )
-            card = f" ****{last4}, код {auth}" if last4 else ""
-            audit("payment", f"{oid(order_id)} {money(o['total'])} {PAY_METHODS[method]}{card}")
+            save_payment(order_id, method, o["total"], *payment)
             get_db().commit()
             return redirect(url_for("views.receipt", order_id=order_id, next=back_to(home)))
     order = orders_with_items("o.id = ?", (order_id,))[0]

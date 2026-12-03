@@ -69,14 +69,28 @@
     </div>
     {% endfor %}
     <div class="total">Барлығы: <span id="total">0 ₸</span></div>
-    <label for="fpm">Клиент қашан төлейді?</label>
-    <select id="fpm" name="pay_method">
-      <option value="">Кейін — тапсырысты алғанда / жеткізгенде</option>
-      {% for k, label in pay_methods.items() %}<option value="{{ k }}"{% if form.pay_method == k %} selected{% endif %}>Қазір — {{ label|lower }}{{ ' (терминал + чек)' if k == 'card' else ' (қалдық + чек)' }}</option>{% endfor %}
-    </select>
-    <p class="note" style="margin:4px 0 0">«Қазір» таңдасаңыз, сақтағаннан кейін төлем беті ашылады.</p>
+    <fieldset class="kinds">
+      <legend>Төлем</legend>
+      <label class="kind"><input type="radio" name="pay_method" value=""{% if not form.pay_method %} checked{% endif %}> ⏳ Кейін төлейді</label>
+      <label class="kind"><input type="radio" name="pay_method" value="cash"{% if form.pay_method == 'cash' %} checked{% endif %}> 💵 Қазір қолма-қол</label>
+      <label class="kind"><input type="radio" name="pay_method" value="card"{% if form.pay_method == 'card' %} checked{% endif %}> 💳 Қазір картамен</label>
+    </fieldset>
+    <div id="paycash" hidden>
+      <label for="rc">Клиент берген сома, ₸</label>
+      <input id="rc" name="received" type="number" min="0" step="1" inputmode="numeric" value="{{ request.form.received }}">
+      <p class="change">Қайтару: <b id="chg">—</b></p>
+    </div>
+    <div id="paycard" class="terminal" hidden>
+      <p class="note" style="margin:0 0 8px">🔒 Демо-терминал: нақты ақша алынбайды. Тест картасы <b>4242 4242 4242 4242</b>; бас тарту: <b>4000 0000 0000 0002</b>.</p>
+      <label for="cn">Карта нөмірі</label>
+      <input id="cn" name="card_number" inputmode="numeric" autocomplete="off" maxlength="19" placeholder="0000 0000 0000 0000">
+      <div class="f2">
+        <div><label for="ce">Мерзімі</label><input id="ce" name="card_expiry" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="АА/ЖЖ"></div>
+        <div><label for="cv">CVV</label><input id="cv" name="card_cvv" type="password" inputmode="numeric" autocomplete="off" maxlength="3" placeholder="•••"></div>
+      </div>
+    </div>
     <label for="fnote">Ескертпе</label><input id="fnote" name="note" value="{{ form.note }}" maxlength="500" placeholder="Мысалы: қантсыз, сүті бөлек">
-    <div class="row" style="margin-top:14px"><button class="btn" name="action" value="save">Сақтау</button><a class="btn g" href="{{ url_for('views.new_order') }}">Тазарту</a></div>
+    <div class="row" style="margin-top:14px"><button class="btn" name="action" value="save" id="savebtn">Сақтау</button><a class="btn g" href="{{ url_for('views.new_order') }}">Тазарту</a></div>
   </div>
 </form>
 <script>
@@ -95,13 +109,27 @@
   document.querySelectorAll('[data-example]').forEach(b => b.addEventListener('click', () => { msg.value = b.dataset.example; msg.focus(); }));
   // live total for the operator; the server recalculates it from catalog prices on save
   const total = document.getElementById('total');
+  const fmt = n => n.toLocaleString('ru-RU').replace(/\u00a0|,/g, ' ') + ' ₸';
+  const cn = document.getElementById('cn'), ce = document.getElementById('ce'), rc = document.getElementById('rc');
+  cn.addEventListener('input', () => { cn.value = cn.value.replace(/\D/g, '').slice(0, 16).replace(/(\d{4})(?=\d)/g, '$1 '); });
+  ce.addEventListener('input', () => { ce.value = ce.value.replace(/\D/g, '').slice(0, 4).replace(/^(\d{2})(\d)/, '$1/$2'); });
   const recalc = () => {
     let sum = 0;
     document.querySelectorAll('.it').forEach(row => {
       const opt = row.querySelector('select').selectedOptions[0];
       sum += (+opt.dataset.price || 0) * (+row.querySelector('input').value || 0);
     });
-    total.textContent = sum.toLocaleString('ru-RU').replace(/ |,/g, ' ') + ' ₸';
+    total.textContent = fmt(sum);
+    const pm = document.querySelector('input[name=pay_method]:checked')?.value;
+    document.getElementById('paycash').hidden = pm !== 'cash';
+    document.getElementById('paycard').hidden = pm !== 'card';
+    rc.required = pm === 'cash';
+    ['cn', 'ce', 'cv'].forEach(id => document.getElementById(id).required = pm === 'card');
+    const chg = document.getElementById('chg'), v = +rc.value;
+    chg.textContent = !rc.value ? '—' : v < sum ? 'жетпейді: ' + fmt(sum - v) : fmt(v - sum);
+    chg.style.color = rc.value && v < sum ? 'var(--bad)' : '';
+    document.getElementById('savebtn').textContent =
+      pm === 'card' ? 'Сақтау және картамен төлеу · ' + fmt(sum) : pm === 'cash' ? 'Сақтау және төлемді қабылдау' : 'Сақтау';
   };
   document.querySelector('form.grid2').addEventListener('input', recalc);
   document.querySelector('form.grid2').addEventListener('change', recalc);

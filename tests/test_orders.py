@@ -378,13 +378,25 @@ def test_receipt_needs_payment(client, as_role):
     assert client.get("/orders/1/receipt").status_code == 404
 
 
-def test_new_order_never_marks_paid_by_itself(client, app, as_role):
+def test_new_order_pays_in_the_same_form(client, app, as_role):
     token = as_role("operator")
-    r = client.post("/orders/new", data=order_data(token, pay_method="card"))
-    assert r.headers["Location"].endswith("/orders/1/pay?method=card")
+    count = lambda: get_db().execute("SELECT COUNT(*) FROM orders").fetchone()[0]  # noqa: E731
+    # no card details / declined card / too little cash: nothing is saved, the operator fixes the form
+    for extra, message in [
+        ({"pay_method": "card"}, "16 цифрдан"),
+        ({"pay_method": "card", **TEST_CARD, "card_number": "4000 0000 0000 0002"}, "қаражат жеткіліксіз"),
+        ({"pay_method": "cash", "received": "1000"}, "кемінде 3 200 ₸"),
+    ]:
+        html = client.post("/orders/new", data=order_data(token, **extra)).get_data(as_text=True)
+        assert message in html and 'value="Айгерім"' in html, extra
+        assert "4000" not in html.split('id="cn"')[1][:200]  # the card number is never echoed back
+        with app.app_context():
+            assert count() == 0
+    r = client.post("/orders/new", data=order_data(token, pay_method="card", **TEST_CARD), follow_redirects=True)
+    assert "✓ Төлем қабылданды" in r.get_data(as_text=True) and "4242" in r.get_data(as_text=True)
+    r = client.post("/orders/new", data=order_data(token, pay_method="cash", received="5000"), follow_redirects=True)
+    assert "Қайтару</span><span>1 800 ₸" in r.get_data(as_text=True)
     with app.app_context():
-        assert get_db().execute("SELECT paid, pay_method FROM orders").fetchone()[:] == (0, None)
-    html = client.get("/orders/1/pay?method=card").get_data(as_text=True)
-    assert 'value="card" required checked' in html
-    r = client.post("/orders/new", data=order_data(token))
-    assert r.headers["Location"] == "/"
+        rows = get_db().execute("SELECT paid, pay_method, card_last4 FROM orders ORDER BY id").fetchall()
+        assert [tuple(r) for r in rows] == [(1, "card", "4242"), (1, "cash", None)]
+    assert client.post("/orders/new", data=order_data(token)).headers["Location"] == "/"
