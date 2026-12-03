@@ -2,7 +2,7 @@
 {% block title %}Тақта{% endblock %}
 {% block content %}
 <h1>Тапсырыстар тақтасы</h1>
-<p class="sub">Белсенді: {{ active }} · Бүгін берілді: {{ columns[3][2]|length }}
+<p class="sub">Карточканы тінтуірмен басқа бағанға сүйреп апарыңыз. Белсенді: {{ active }} · Бүгін берілді: {{ columns[3][2]|length }}
   {% if late %} · <b style="color:var(--bad)">Мерзімі өтті: {{ late }}</b>{% endif %}</p>
 <form class="tools noprint" method="get">
   <input name="q" value="{{ q }}" placeholder="Іздеу: аты, телефон, тауар, OF-0001" aria-label="Іздеу">
@@ -16,10 +16,10 @@
 </form>
 <div class="board">
 {% for status, name, orders in columns %}
-  <section class="col" aria-label="{{ name }}">
+  <section class="col" aria-label="{{ name }}" data-status="{{ status }}">
     <h2>{{ name }}<span>{{ orders|length }}</span></h2>
     {% for o in orders %}
-    <article class="o{% if o.late %} late{% endif %}">
+    <article class="o{% if o.late %} late{% endif %}" draggable="true" data-id="{{ o.id }}">
       <div class="t"><span>{{ o.id|oid }} · {{ o.channel }}</span><span>{% if o.pickup %}алу {{ o.pickup }}{% else %}{{ o.created_at[11:16] }}{% endif %}</span></div>
       <div class="n">{{ o.client }}</div>
       <div class="i">{% for i in o['items'] %}{{ i.name }}{% if i.qty > 1 %} ×{{ i.qty }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</div>
@@ -47,4 +47,27 @@
   </section>
 {% endfor %}
 </div>
+<input type="hidden" id="csrf" value="{{ csrf_token() }}">
+<script>
+{
+  let dragged = null;
+  document.querySelectorAll('.o[draggable]').forEach(card => {
+    card.addEventListener('dragstart', e => { dragged = card; card.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
+    card.addEventListener('dragend', () => card.classList.remove('dragging'));
+  });
+  document.querySelectorAll('.col[data-status]').forEach(col => {
+    col.addEventListener('dragover', e => { e.preventDefault(); col.classList.add('drop'); });
+    col.addEventListener('dragleave', e => { if (!col.contains(e.relatedTarget)) col.classList.remove('drop'); });
+    col.addEventListener('drop', async e => {
+      e.preventDefault(); col.classList.remove('drop');
+      if (!dragged || dragged.closest('.col') === col) return;
+      const body = new FormData();
+      body.append('csrf', document.getElementById('csrf').value);
+      body.append('status', col.dataset.status);
+      const r = await fetch('/orders/' + dragged.dataset.id + '/move', {method: 'POST', body});
+      if (r.ok) location.reload(); else alert('Мәртебені өзгерту мүмкін болмады');
+    });
+  });
+}
+</script>
 {% endblock %}

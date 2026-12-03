@@ -52,3 +52,4 @@ th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);font-
 @media print{header,.noprint{display:none!important}body{background:#fff;color:#000}}
 .it.cat{grid-template-columns:minmax(0,1.2fr) 110px minmax(0,1.5fr) 70px 90px;margin:0;padding:8px 12px;align-items:center}
 @media(max-width:600px){.it.cat{grid-template-columns:minmax(0,1fr) 90px}}
+.o[draggable]{cursor:grab}.o.dragging{opacity:.4}.col.drop{outline:3px dashed var(--acc);outline-offset:-3px;background:var(--acc2)}

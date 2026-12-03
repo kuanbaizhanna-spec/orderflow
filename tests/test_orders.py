@@ -146,3 +146,13 @@ def test_seed_demo(app):
     with app.app_context():
         seed_demo()
         assert get_db().execute("SELECT COUNT(*) FROM orders").fetchone()[0] > 50
+
+
+def test_drag_and_drop_sets_status(client, app, as_role):
+    token = as_role("operator")
+    client.post("/orders/new", data=order_data(token))
+    assert client.post("/orders/1/move", data={"csrf": token, "status": "ready"}).status_code == 302
+    with app.app_context():
+        assert get_db().execute("SELECT status FROM orders").fetchone()[0] == "ready"
+    assert client.post("/orders/1/move", data={"csrf": token, "status": "cancelled"}).status_code == 400
+    assert client.post("/orders/1/move", data={"status": "done"}).status_code == 400  # no CSRF

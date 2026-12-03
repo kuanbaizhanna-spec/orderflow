@@ -230,9 +230,12 @@ def get_order(order_id):
 @role_required("operator")
 def move(order_id):
     o = get_order(order_id)
+    target = request.form.get("status")  # set by drag & drop; buttons send dir
     step = 1 if request.form.get("dir") == "next" else -1
-    if o["status"] in FLOW and 0 <= FLOW.index(o["status"]) + step < len(FLOW):
-        new = FLOW[FLOW.index(o["status"]) + step]
+    if o["status"] not in FLOW or (target and target not in FLOW):
+        abort(400)
+    new = target or FLOW[min(max(FLOW.index(o["status"]) + step, 0), len(FLOW) - 1)]
+    if new != o["status"]:
         get_db().execute("UPDATE orders SET status = ? WHERE id = ?", (new, order_id))
         audit("order_status", f"{oid(order_id)} {o['status']}→{new}")
         get_db().commit()
