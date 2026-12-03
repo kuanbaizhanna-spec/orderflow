@@ -149,7 +149,10 @@ def new_order():
         else:
             errors, order_id = save_order(form, {p["id"]: p for p in products})
             if not errors:
-                flash(f"{oid(order_id)} тапсырысы сақталды.")
+                if form["pay_method"]:
+                    flash(f"{oid(order_id)} сақталды. Енді төлемді қабылдаңыз.")
+                    return redirect(url_for("views.pay", order_id=order_id, method=form["pay_method"]))
+                flash(f"{oid(order_id)} тапсырысы сақталды. Төлем кейін қабылданады.")
                 return redirect(url_for("views.board"))
             for e in errors:
                 flash(e)
@@ -220,22 +223,18 @@ def save_order(form, products):
     # total is computed from catalog prices on the server, never taken from the form
     total = sum(p["price"] * q for p, q in items)
     order_id = db.execute(
-        "INSERT INTO orders (client_id, channel, pickup, paid, total, note, created_at, created_by, kind, address,"
-        " pay_method, paid_at, paid_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO orders (client_id, channel, pickup, paid, total, note, created_at, created_by, kind, address)"
+        " VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
         (
             client_id,
             form["channel"],
             form["pickup"] or None,
-            int(bool(form["pay_method"])),
             total,
             form["note"],
             now(),
             g.user["username"],
             form["kind"],
             form["address"] if form["kind"] == "delivery" else "",
-            form["pay_method"] or None,
-            now() if form["pay_method"] else None,
-            g.user["username"] if form["pay_method"] else None,
         ),
     ).lastrowid
     db.executemany(

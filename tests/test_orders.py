@@ -5,6 +5,13 @@ from app.db import get_db
 TEST_CARD = {"card_number": "4242 4242 4242 4242", "card_expiry": "12/39", "card_cvv": "123"}
 
 
+def paid_order(client, token, order_id, method="cash", **kw):
+    """Create an order and pay for it through the payment page, like the operator does."""
+    client.post("/orders/new", data=order_data(token, **kw))
+    pay = {"cash": {"received": "100000"}, "card": TEST_CARD}[method]
+    client.post(f"/orders/{order_id}/pay", data={"csrf": token, "method": method, **pay})
+
+
 def order_data(token, **kw):
     data = {
         "csrf": token,
@@ -99,7 +106,7 @@ def test_cancel_needs_manager(client, app, as_role):
 
 def test_report_counts_only_handed_over_orders(client, as_role):
     token = as_role("manager")
-    client.post("/orders/new", data=order_data(token, pay_method="cash"))  # OF-0001, 3200, paid
+    paid_order(client, token, 1)  # OF-0001, 3200, paid
     client.post("/orders/new", data=order_data(token, product_id=["8"], qty=["3"]))  # OF-0002, 1800
     html = client.get("/reports").get_data(as_text=True)
     assert "<b>0</b><span>берілген" in html and "<b>2</b><span>әлі жұмыста · 5 000 ₸" in html
@@ -285,7 +292,7 @@ def test_payment_methods_and_cash_change(client, app, as_role):
 
 def test_only_manager_cancels_payment(client, app, as_role):
     token = as_role("operator")
-    client.post("/orders/new", data=order_data(token, pay_method="card"))
+    paid_order(client, token, 1, "card")
     assert client.post("/orders/1/unpay", data={"csrf": token}).status_code == 403
     client.post("/logout", data={"csrf": token})
     token = as_role("manager")
@@ -306,8 +313,8 @@ def test_courier_cannot_take_money_for_other_orders(client, app, as_role):
 
 def test_report_cash_desk_by_method(client, as_role):
     token = as_role("manager")
-    client.post("/orders/new", data=order_data(token, pay_method="cash"))  # 3200
-    client.post("/orders/new", data=order_data(token, pay_method="card", product_id=["8"], qty=["3"]))  # 1800
+    paid_order(client, token, 1)  # 3200
+    paid_order(client, token, 2, "card", product_id=["8"], qty=["3"])  # 1800
     for i in (1, 2):
         client.post(f"/orders/{i}/move", data={"csrf": token, "status": "done"})
     html = client.get("/reports").get_data(as_text=True)
@@ -369,3 +376,15 @@ def test_receipt_needs_payment(client, as_role):
     token = as_role("operator")
     client.post("/orders/new", data=order_data(token))
     assert client.get("/orders/1/receipt").status_code == 404
+
+
+def test_new_order_never_marks_paid_by_itself(client, app, as_role):
+    token = as_role("operator")
+    r = client.post("/orders/new", data=order_data(token, pay_method="card"))
+    assert r.headers["Location"].endswith("/orders/1/pay?method=card")
+    with app.app_context():
+        assert get_db().execute("SELECT paid, pay_method FROM orders").fetchone()[:] == (0, None)
+    html = client.get("/orders/1/pay?method=card").get_data(as_text=True)
+    assert 'value="card" required checked' in html
+    r = client.post("/orders/new", data=order_data(token))
+    assert r.headers["Location"] == "/"

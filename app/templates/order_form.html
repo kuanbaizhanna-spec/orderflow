@@ -69,11 +69,12 @@
     </div>
     {% endfor %}
     <div class="total">Барлығы: <span id="total">0 ₸</span></div>
-    <label for="fpm">Төлем</label>
+    <label for="fpm">Клиент қашан төлейді?</label>
     <select id="fpm" name="pay_method">
-      <option value="">Әлі төленбеген (кейін қабылдаймыз)</option>
-      {% for k, label in pay_methods.items() %}<option value="{{ k }}"{% if form.pay_method == k %} selected{% endif %}>Төленді: {{ label }}</option>{% endfor %}
+      <option value="">Кейін — тапсырысты алғанда / жеткізгенде</option>
+      {% for k, label in pay_methods.items() %}<option value="{{ k }}"{% if form.pay_method == k %} selected{% endif %}>Қазір — {{ label|lower }}{{ ' (терминал + чек)' if k == 'card' else ' (қалдық + чек)' }}</option>{% endfor %}
     </select>
+    <p class="note" style="margin:4px 0 0">«Қазір» таңдасаңыз, сақтағаннан кейін төлем беті ашылады.</p>
     <label for="fnote">Ескертпе</label><input id="fnote" name="note" value="{{ form.note }}" maxlength="500" placeholder="Мысалы: қантсыз, сүті бөлек">
     <div class="row" style="margin-top:14px"><button class="btn" name="action" value="save">Сақтау</button><a class="btn g" href="{{ url_for('views.new_order') }}">Тазарту</a></div>
   </div>
