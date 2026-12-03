@@ -1,6 +1,7 @@
 import csv
 import io
 import re
+import secrets
 import time
 from datetime import date, datetime
 
@@ -278,6 +279,34 @@ def back_to(default):
     return nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for(default)
 
 
+# Demo terminal: these test cards are refused, like a real bank would (see README)
+DECLINED_CARDS = {"4000000000000002": "Банк төлемді қабылдамады: картада қаражат жеткіліксіз."}
+
+
+def charge_card(number, expiry, cvv, amount):
+    """Checks the card like a terminal does and returns (last4, auth_code) or raises ValueError.
+
+    shortcut: no real bank is called and no money moves; replace with the acquirer API (Halyk/Kaspi Pay)
+    when the cafe signs an acquiring contract. The full number and CVV are never stored or logged.
+    """
+    digits = re.sub(r"[\s-]", "", number)
+    if not re.fullmatch(r"\d{16}", digits):
+        raise ValueError("Карта нөмірі 16 цифрдан тұруы керек.")
+    total = sum(int(d) if i % 2 == 0 else sum(divmod(int(d) * 2, 10)) for i, d in enumerate(reversed(digits)))
+    if total % 10:
+        raise ValueError("Карта нөмірі қате (бақылау цифры сәйкес емес).")
+    m = re.fullmatch(r"(\d{2})\s*/\s*(\d{2})", expiry.strip())
+    if not m or not 1 <= int(m[1]) <= 12:
+        raise ValueError("Мерзімі АА/ЖЖ форматында болуы керек, мысалы 08/28.")
+    if (2000 + int(m[2]), int(m[1])) < (date.today().year, date.today().month):
+        raise ValueError("Картаның мерзімі өтіп кеткен.")
+    if not re.fullmatch(r"\d{3}", cvv.strip()):
+        raise ValueError("CVV — карта артындағы 3 цифр.")
+    if digits in DECLINED_CARDS:
+        raise ValueError(DECLINED_CARDS[digits])
+    return digits[-4:], f"{secrets.randbelow(10**6):06d}"
+
+
 @bp.route("/orders/<int:order_id>/pay", methods=("GET", "POST"))
 @role_required("courier")
 def pay(order_id):
@@ -294,7 +323,7 @@ def pay(order_id):
     error = None
     if request.method == "POST":
         method = request.form.get("method", "")
-        received = None
+        received = last4 = auth = None
         if method not in PAY_METHODS:
             error = "Төлем тәсілін таңдаңыз."
         elif method == "cash":
@@ -304,18 +333,43 @@ def pay(order_id):
                 received = -1
             if received < o["total"]:
                 error = f"Клиенттен кемінде {money(o['total'])} алу керек."
+        else:
+            try:
+                last4, auth = charge_card(
+                    request.form.get("card_number", ""),
+                    request.form.get("card_expiry", ""),
+                    request.form.get("card_cvv", ""),
+                    o["total"],
+                )
+            except ValueError as e:
+                error = str(e)
+                audit("payment_declined", f"{oid(order_id)} {error}")
+                get_db().commit()
         if not error:
             get_db().execute(
-                "UPDATE orders SET paid = 1, pay_method = ?, paid_at = ?, paid_by = ?, cash_received = ? WHERE id = ?",
-                (method, now(), g.user["username"], received, order_id),
+                "UPDATE orders SET paid = 1, pay_method = ?, paid_at = ?, paid_by = ?, cash_received = ?,"
+                " card_last4 = ?, auth_code = ? WHERE id = ?",
+                (method, now(), g.user["username"], received, last4, auth, order_id),
             )
-            audit("payment", f"{oid(order_id)} {money(o['total'])} {PAY_METHODS[method]}")
+            card = f" ****{last4}, код {auth}" if last4 else ""
+            audit("payment", f"{oid(order_id)} {money(o['total'])} {PAY_METHODS[method]}{card}")
             get_db().commit()
-            change = f", қайтару: {money(received - o['total'])}" if method == "cash" else ""
-            flash(f"{oid(order_id)}: {money(o['total'])} қабылданды ({PAY_METHODS[method]}){change}.")
-            return redirect(back_to(home))
+            return redirect(url_for("views.receipt", order_id=order_id, next=back_to(home)))
     order = orders_with_items("o.id = ?", (order_id,))[0]
     return render_template("pay.html", o=order, methods=PAY_METHODS, error=error, nxt=back_to(home))
+
+
+@bp.route("/orders/<int:order_id>/receipt")
+@role_required("courier")
+def receipt(order_id):
+    o = get_order(order_id)
+    if g.user["role"] == "courier" and o["courier"] != g.user["username"]:
+        abort(403)
+    if not o["paid"]:
+        abort(404)
+    order = orders_with_items("o.id = ?", (order_id,))[0]
+    home = "views.deliveries" if g.user["role"] == "courier" else "views.board"
+    return render_template("receipt.html", o=order, methods=PAY_METHODS, nxt=back_to(home))
 
 
 @bp.route("/orders/<int:order_id>/unpay", methods=("POST",))

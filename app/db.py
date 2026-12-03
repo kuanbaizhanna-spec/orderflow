@@ -69,6 +69,8 @@ def migrate():
         ("paid_at", "TEXT"),
         ("paid_by", "TEXT"),
         ("cash_received", "INTEGER"),
+        ("card_last4", "TEXT"),
+        ("auth_code", "TEXT"),
     ]:
         if col not in cols:
             db.execute(f"ALTER TABLE orders ADD COLUMN {col} {ddl}")

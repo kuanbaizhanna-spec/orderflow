@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Чек {{ o.id|oid }}{% endblock %}
+{% block content %}
+<p class="noprint"><a href="{{ nxt }}">← Артқа</a></p>
+<div class="ok-banner noprint" role="status">✓ Төлем қабылданды · {{ o.total|money }}</div>
+<article class="receipt">
+  <div class="rhead">
+    <b>COFFEE BOOM</b><br>
+    Тапсырыс {{ o.id|oid }}<br>
+    {{ o.paid_at[:16] }}
+  </div>
+  <hr>
+  <table>
+    {% for i in o['items'] %}
+    <tr><td>{{ i.name }}</td><td class="num">{{ i.qty }} × {{ i.price|money }}</td></tr>
+    <tr><td></td><td class="num">{{ (i.qty * i.price)|money }}</td></tr>
+    {% endfor %}
+  </table>
+  <hr>
+  <div class="line big"><span>БАРЛЫҒЫ</span><span>{{ o.total|money }}</span></div>
+  <div class="line"><span>Төлем тәсілі</span><span>{{ methods.get(o.pay_method, '—') }}</span></div>
+  {% if o.pay_method == 'cash' and o.cash_received %}
+  <div class="line"><span>Берілген сома</span><span>{{ o.cash_received|money }}</span></div>
+  <div class="line"><span>Қайтару</span><span>{{ (o.cash_received - o.total)|money }}</span></div>
+  {% elif o.pay_method == 'card' and o.card_last4 %}
+  <div class="line"><span>Карта</span><span>**** **** **** {{ o.card_last4 }}</span></div>
+  <div class="line"><span>Рұқсат коды</span><span>{{ o.auth_code }}</span></div>
+  <div class="line"><span>Нәтижесі</span><span>МАҚҰЛДАНДЫ</span></div>
+  {% endif %}
+  <hr>
+  <div class="line"><span>Клиент</span><span>{{ o.client }}</span></div>
+  {% if o.kind == 'delivery' %}<div class="line"><span>Жеткізу</span><span>{{ o.address }}</span></div>{% endif %}
+  <div class="line"><span>Кассир</span><span>{{ o.paid_by }}</span></div>
+  <hr>
+  <div class="rhead">Рахмет! Тағы күтеміз ☕<br><small>Демо-чек · фискалдық емес</small></div>
+</article>
+<div class="row noprint" style="justify-content:center;margin-top:16px">
+  <button type="button" class="btn" onclick="print()">🖨 Чекті басып шығару</button>
+  <a class="btn g" href="{{ nxt }}">Дайын</a>
+</div>
+{% endblock %}

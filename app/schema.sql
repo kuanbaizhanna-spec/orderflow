@@ -41,7 +41,9 @@ CREATE TABLE IF NOT EXISTS orders (
   pay_method TEXT CHECK (pay_method IN ('cash', 'card')),
   paid_at TEXT,
   paid_by TEXT,
-  cash_received INTEGER
+  cash_received INTEGER,
+  card_last4 TEXT,
+  auth_code TEXT
 );
 
 -- name/price are copied so old orders keep their price after catalog changes

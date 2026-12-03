@@ -2,6 +2,8 @@ from datetime import date
 
 from app.db import get_db
 
+TEST_CARD = {"card_number": "4242 4242 4242 4242", "card_expiry": "12/39", "card_cvv": "123"}
+
 
 def order_data(token, **kw):
     data = {
@@ -78,7 +80,7 @@ def test_status_flow_and_payment(client, app, as_role):
         with app.app_context():
             assert get_db().execute("SELECT status FROM orders").fetchone()[0] == expected
     client.post("/orders/1/move", data={"csrf": token, "dir": "prev"})
-    client.post("/orders/1/pay", data={"csrf": token, "method": "card"})
+    client.post("/orders/1/pay", data={"csrf": token, "method": "card", **TEST_CARD})
     with app.app_context():
         assert tuple(get_db().execute("SELECT status, paid FROM orders").fetchone()) == ("ready", 1)
     assert client.post("/orders/42/pay", data={"csrf": token}).status_code == 404
@@ -272,7 +274,8 @@ def test_payment_methods_and_cash_change(client, app, as_role):
     html = client.post("/orders/1/pay", data={"csrf": token, "method": "bitcoin"}).get_data(as_text=True)
     assert "Төлем тәсілін таңдаңыз" in html
     r = client.post("/orders/1/pay", data={"csrf": token, "method": "cash", "received": "5000"}, follow_redirects=True)
-    assert "қайтару: 1 800 ₸" in r.get_data(as_text=True)
+    html = r.get_data(as_text=True)
+    assert "Қайтару</span><span>1 800 ₸" in html and "Берілген сома</span><span>5 000 ₸" in html
     with app.app_context():
         o = get_db().execute("SELECT * FROM orders").fetchone()
         assert (o["paid"], o["pay_method"], o["paid_by"], o["cash_received"]) == (1, "cash", "operator", 5000)
@@ -325,3 +328,44 @@ def test_old_kaspi_payments_become_card(tmp_path):
     old.close()
     create_app({"TESTING": True, "DATABASE": str(path)})
     assert sqlite3.connect(path).execute("SELECT pay_method FROM orders").fetchone()[0] == "card"
+
+
+def test_card_payment_and_receipt(client, app, as_role):
+    token = as_role("operator")
+    client.post("/orders/new", data=order_data(token))  # 3200
+    r = client.post("/orders/1/pay", data={"csrf": token, "method": "card", **TEST_CARD}, follow_redirects=True)
+    html = r.get_data(as_text=True)
+    assert "✓ Төлем қабылданды" in html and "**** **** **** 4242" in html and "МАҚҰЛДАНДЫ" in html
+    with app.app_context():
+        db = get_db()
+        o = db.execute("SELECT * FROM orders").fetchone()
+        assert (o["paid"], o["pay_method"], o["card_last4"]) == (1, "card", "4242") and len(o["auth_code"]) == 6
+        # the full card number and CVV must not be stored anywhere
+        dump = "\n".join(db.iterdump())
+        assert "4242424242424242" not in dump and "4242 4242 4242 4242" not in dump and "'123'" not in dump
+    assert "🧾 Чек" in client.get("/").get_data(as_text=True)
+
+
+def test_card_errors_and_decline(client, app, as_role):
+    token = as_role("operator")
+    client.post("/orders/new", data=order_data(token))
+    cases = [
+        ({"card_number": "1234"}, "16 цифрдан"),
+        ({"card_number": "4242 4242 4242 4241"}, "бақылау цифры"),
+        ({"card_expiry": "01/20"}, "мерзімі өтіп кеткен"),
+        ({"card_expiry": "13/30"}, "АА/ЖЖ"),
+        ({"card_cvv": "12"}, "3 цифр"),
+        ({"card_number": "4000 0000 0000 0002"}, "қаражат жеткіліксіз"),
+    ]
+    for override, message in cases:
+        data = {"csrf": token, "method": "card", **TEST_CARD, **override}
+        assert message in client.post("/orders/1/pay", data=data).get_data(as_text=True), override
+    with app.app_context():
+        assert get_db().execute("SELECT paid FROM orders").fetchone()[0] == 0
+        assert get_db().execute("SELECT COUNT(*) FROM audit WHERE action = 'payment_declined'").fetchone()[0] == 6
+
+
+def test_receipt_needs_payment(client, as_role):
+    token = as_role("operator")
+    client.post("/orders/new", data=order_data(token))
+    assert client.get("/orders/1/receipt").status_code == 404

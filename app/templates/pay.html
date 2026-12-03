@@ -28,15 +28,36 @@
     </div>
     <p class="change">Қайтару: <b id="chg">—</b></p>
   </div>
-  <button class="btn" style="width:100%;margin-top:8px">Төлемді растау</button>
+  <div id="card" hidden>
+    <div class="terminal">
+      <p class="note" style="margin:0 0 8px">🔒 Демо-терминал: нақты ақша алынбайды. Тест картасы: <b>4242 4242 4242 4242</b>, кез келген болашақ мерзім, кез келген CVV. Бас тартуды көрсету үшін: <b>4000 0000 0000 0002</b>.</p>
+      <label for="cn">Карта нөмірі</label>
+      <input id="cn" name="card_number" inputmode="numeric" autocomplete="off" maxlength="19" placeholder="0000 0000 0000 0000">
+      <div class="f2">
+        <div><label for="ce">Мерзімі</label><input id="ce" name="card_expiry" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="АА/ЖЖ"></div>
+        <div><label for="cv">CVV</label><input id="cv" name="card_cvv" type="password" inputmode="numeric" autocomplete="off" maxlength="3" placeholder="•••"></div>
+      </div>
+    </div>
+  </div>
+  <button class="btn" id="paybtn" style="width:100%;margin-top:12px">Төлемді растау</button>
 </form>
 <script>
 {
   const total = {{ o.total }}, cash = document.getElementById('cash');
   const rc = document.getElementById('rc'), chg = document.getElementById('chg');
   const fmt = n => n.toLocaleString('ru-RU').replace(/ |,/g, ' ') + ' ₸';
+  const card = document.getElementById('card'), btn = document.getElementById('paybtn');
+  const cn = document.getElementById('cn'), ce = document.getElementById('ce');
+  cn.addEventListener('input', () => { cn.value = cn.value.replace(/\D/g, '').slice(0, 16).replace(/(\d{4})(?=\d)/g, '$1 '); });
+  ce.addEventListener('input', () => { ce.value = ce.value.replace(/\D/g, '').slice(0, 4).replace(/^(\d{2})(\d)/, '$1/$2'); });
+  document.querySelector('.paybox').addEventListener('submit', () => {
+    if (!card.hidden) { btn.disabled = true; btn.textContent = 'Банкпен байланыс...'; }
+  });
   const sync = () => {
     const m = document.querySelector('input[name=method]:checked')?.value;
+    card.hidden = m !== 'card';
+    ['cn', 'ce', 'cv'].forEach(id => document.getElementById(id).required = m === 'card');
+    btn.textContent = m === 'card' ? 'Картамен төлеу · ' + fmt(total) : 'Төлемді растау';
     cash.hidden = m !== 'cash'; rc.required = m === 'cash';
     const v = +rc.value;
     chg.textContent = !rc.value ? '—' : v < total ? 'жетпейді: ' + fmt(total - v) : fmt(v - total);
