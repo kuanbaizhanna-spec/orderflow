@@ -1,5 +1,6 @@
 import os
 import random
+import secrets
 import sqlite3
 from datetime import datetime, timedelta
 
@@ -71,9 +72,13 @@ def migrate():
         ("cash_received", "INTEGER"),
         ("card_last4", "TEXT"),
         ("auth_code", "TEXT"),
+        ("track", "TEXT"),
     ]:
         if col not in cols:
             db.execute(f"ALTER TABLE orders ADD COLUMN {col} {ddl}")
+    # every order needs a tracking link, including ones made before the shop existed
+    for (oid_,) in db.execute("SELECT id FROM orders WHERE track IS NULL").fetchall():
+        db.execute("UPDATE orders SET track = ? WHERE id = ?", (secrets.token_urlsafe(12), oid_))
     # Kaspi was removed as a method: it was a cashless payment, so it counts as card
     db.execute("UPDATE orders SET pay_method = 'card' WHERE pay_method = 'kaspi'")
     users_sql = db.execute("SELECT sql FROM sqlite_master WHERE name = 'users'").fetchone()
@@ -128,7 +133,6 @@ def seed_demo(days=7):
         db.execute("INSERT OR IGNORE INTO clients (name, phone, created_at) VALUES (?, ?, ?)", (name, phone, now()))
     clients = {r["phone"]: r["id"] for r in db.execute("SELECT id, phone FROM clients")}
     products = db.execute("SELECT * FROM products WHERE active = 1").fetchall()
-    channels = ["WhatsApp", "Instagram", "Телефон", "Келіп берді"]
     addresses = [
         "Абай даңғылы 45, 12 пәтер",
         "Төле би көшесі 120",
@@ -161,7 +165,7 @@ def seed_demo(days=7):
                 " kind, address, pay_method, paid_at, paid_by) VALUES (?, ?, ?, ?, ?, ?, ?, 'demo', ?, ?, ?, ?, ?, ?)",
                 (
                     clients[phone],
-                    rnd.choice(channels),
+                    "Сайт",
                     pickup,
                     status,
                     paid,
@@ -182,6 +186,7 @@ def seed_demo(days=7):
                 [(cur.lastrowid, p["id"], p["name"], p["price"], q) for p, q in picked.values()],
             )
     db.commit()
+    migrate()  # gives demo orders their tracking links
 
 
 @click.command("init-db")

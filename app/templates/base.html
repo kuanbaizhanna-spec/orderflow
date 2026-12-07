@@ -10,9 +10,9 @@
 <body>
 {% if g.user %}
 <header>
-  <a class="logo" href="{{ url_for('views.board') }}">Order<b>Flow</b></a>
+  <a class="logo" href="{{ url_for('views.board' if can('operator') else 'views.deliveries') }}">Order<b>Flow</b></a>
   <nav>
-    {% set links = [('views.board', 'Тақта', 'operator'), ('views.new_order', '+ Жаңа тапсырыс', 'operator'),
+    {% set links = [('views.board', 'Тақта', 'operator'), ('views.shop', '🛒 Сайт', 'courier'),
                     ('views.deliveries', '🚚 Жеткізу', 'courier'),
                     ('views.clients', 'Клиенттер', 'manager'), ('views.report', 'Есеп', 'manager'),
                     ('views.catalog', 'Каталог', 'manager'), ('auth.users', 'Пайдаланушылар', 'admin'),
@@ -26,6 +26,12 @@
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <button>Шығу</button>
   </form>
+</header>
+{% elif request.endpoint != 'auth.login' %}
+<header>
+  <a class="logo" href="{{ url_for('views.shop') }}">Coffee<b>Boom</b></a>
+  <nav><a href="{{ url_for('views.shop') }}"{% if request.endpoint == 'views.shop' %} aria-current="page"{% endif %}>Мәзір</a></nav>
+  <a class="me" href="{{ url_for('auth.login') }}" style="text-decoration:none">Қызметкерлерге</a>
 </header>
 {% endif %}
 <main>

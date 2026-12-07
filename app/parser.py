@@ -93,7 +93,8 @@ def parse_message(text, products):
     ):
         m = pattern and re.search(pattern, text, re.I if pattern.startswith("(?:мекенжай") else 0)
         if m:
-            address = m[1].strip(" ,")
+            # "Абай 45-ке жеткізіңіз": drop the Kazakh/Russian case ending after the house number
+            address = re.sub(r"(\d)\s*-\s*(?:ке|ге|қа|ға|на|не|а|е|у)$", r"\1", m[1].strip(" ,"))
             kind = "delivery"
             break
 

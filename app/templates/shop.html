@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}Мәзір және тапсырыс{% endblock %}
+{% block content %}
+<h1>Тапсырыс беру</h1>
+<p class="sub">Мәзірден таңдаңыз немесе тапсырысыңызды сөзбен жазыңыз — себет өзі толады. Алып кету, жеткізу немесе залда.</p>
+<form method="post" class="grid2 shop">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <div>
+    <div class="panel ai">
+      <label for="msg" style="margin-top:0">✨ Тапсырысыңызды сөзбен жазыңыз</label>
+      <textarea id="msg" name="message" placeholder="Мысалы: 2 латте мен круассан, Абай даңғылы 45-ке жеткізіңіз, 14:30, Дана +7 747 555 66 77">{{ form.message }}</textarea>
+      <p style="margin:8px 0 0"><button class="btn" name="action" value="parse" formnovalidate>AI: себетке салу</button></p>
+      {% if ai %}
+      <div class="airesult" role="status" style="margin-top:10px">
+        {% if ai['items'] %}<b>Себетке салдық:</b> {% for n, q in ai['items'] %}{{ n }} ×{{ q }}{% if not loop.last %}, {% endif %}{% endfor %}. Тексеріп, «Тапсырыс беру» басыңыз.
+        {% else %}Тауар табылмады — мәзірден таңдаңыз.{% endif %}
+      </div>
+      {% endif %}
+    </div>
+
+    <h2>Мәзір</h2>
+    <div class="menu">
+      {% for p in products %}
+      <div class="dish{% if qty.get(p.id) %} picked{% endif %}">
+        <div class="emoji" aria-hidden="true">{{ {'Латте': '☕', 'Капучино': '☕', 'Американо': '☕', 'Раф': '🥛', 'Круассан': '🥐', 'Чизкейк': '🍰', 'Сэндвич': '🥪', 'Шай': '🍵'}.get(p.name, '🍽') }}</div>
+        <div class="dname">{{ p.name }}</div>
+        <div class="dprice">{{ p.price|money }}</div>
+        <input type="hidden" name="product_id" value="{{ p.id }}">
+        <div class="stepper">
+          <button type="button" class="btn g s" data-step="-1" aria-label="{{ p.name }}: азайту">−</button>
+          <input name="qty" type="number" min="0" max="99" value="{{ qty.get(p.id, 0) }}" data-price="{{ p.price }}" data-name="{{ p.name }}" aria-label="{{ p.name }}: саны">
+          <button type="button" class="btn g s" data-step="1" aria-label="{{ p.name }}: қосу">+</button>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="panel checkout">
+    <h2 style="margin-top:0">🛒 Себет</h2>
+    <ul id="cart" class="cart"><li class="note">Себет бос</li></ul>
+    <div class="total">Барлығы: <span id="total">0 ₸</span></div>
+
+    <fieldset class="kinds">
+      <legend>Қалай аласыз?</legend>
+      {% for k, label in kinds.items() %}
+      <label class="kind"><input type="radio" name="kind" value="{{ k }}"{% if form.kind == k %} checked{% endif %}> {{ {'hall': '🍽', 'pickup': '🛍', 'delivery': '🚚'}[k] }} {{ label }}</label>
+      {% endfor %}
+    </fieldset>
+    <div id="addr">
+      <label for="fa">Жеткізу мекенжайы</label>
+      <input id="fa" name="address" value="{{ form.address }}" maxlength="200" placeholder="Көше, үй, пәтер / подъезд">
+    </div>
+    <div class="f2">
+      <div><label for="fn">Атыңыз</label><input id="fn" name="name" value="{{ form.name }}" maxlength="80" required autocomplete="name"></div>
+      <div><label for="fp">Телефон</label><input id="fp" name="phone" inputmode="tel" value="{{ form.phone }}" placeholder="+7 7xx xxx xx xx" required autocomplete="tel"></div>
+    </div>
+    <label for="ft" id="ftl">Қашан? <span class="note">(бос қалса — мүмкіндігінше тез)</span></label>
+    <input id="ft" name="pickup" type="time" value="{{ form.pickup }}">
+    <label for="fnote">Ескертпе</label><input id="fnote" name="note" value="{{ form.note }}" maxlength="500" placeholder="Мысалы: қантсыз, сүті бөлек">
+
+    <fieldset class="kinds" style="margin-top:12px">
+      <legend>Төлем</legend>
+      <label class="kind"><input type="radio" name="pay_method" value="card"{% if form.pay_method == 'card' %} checked{% endif %}> 💳 Қазір картамен</label>
+      <label class="kind"><input type="radio" name="pay_method" value=""{% if form.pay_method != 'card' %} checked{% endif %}> 💵 Алғанда төлеймін</label>
+    </fieldset>
+    <div id="paycard" class="terminal" hidden>
+      <p class="note" style="margin:0 0 8px">🔒 Демо-терминал: нақты ақша алынбайды. Тест картасы <b>4242 4242 4242 4242</b>; бас тарту: <b>4000 0000 0000 0002</b>.</p>
+      <label for="cn">Карта нөмірі</label>
+      <input id="cn" name="card_number" inputmode="numeric" autocomplete="off" maxlength="19" placeholder="0000 0000 0000 0000">
+      <div class="f2">
+        <div><label for="ce">Мерзімі</label><input id="ce" name="card_expiry" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="АА/ЖЖ"></div>
+        <div><label for="cv">CVV</label><input id="cv" name="card_cvv" type="password" inputmode="numeric" autocomplete="off" maxlength="3" placeholder="•••"></div>
+      </div>
+    </div>
+    <button class="btn" name="action" value="order" id="orderbtn" style="width:100%;margin-top:14px">Тапсырыс беру</button>
+    <p class="note">Тапсырыс бергеннен кейін оның мәртебесін бақылайтын сілтеме ашылады.</p>
+  </div>
+</form>
+<script>
+{
+  const fmt = n => n.toLocaleString('ru-RU').replace(/ |,/g, ' ') + ' ₸';
+  const form = document.querySelector('form.shop');
+  const cn = document.getElementById('cn'), ce = document.getElementById('ce');
+  cn.addEventListener('input', () => { cn.value = cn.value.replace(/\D/g, '').slice(0, 16).replace(/(\d{4})(?=\d)/g, '$1 '); });
+  ce.addEventListener('input', () => { ce.value = ce.value.replace(/\D/g, '').slice(0, 4).replace(/^(\d{2})(\d)/, '$1/$2'); });
+  document.querySelectorAll('[data-step]').forEach(b => b.addEventListener('click', () => {
+    const input = b.parentElement.querySelector('input');
+    input.value = Math.min(99, Math.max(0, (+input.value || 0) + +b.dataset.step));
+    sync();
+  }));
+  const sync = () => {
+    let sum = 0;
+    const lines = [];
+    document.querySelectorAll('.dish input[name=qty]').forEach(i => {
+      const q = +i.value || 0;
+      i.closest('.dish').classList.toggle('picked', q > 0);
+      if (q > 0) { sum += q * +i.dataset.price; lines.push(`<li><span>${i.dataset.name} ×${q}</span><span>${fmt(q * +i.dataset.price)}</span></li>`); }
+    });
+    document.getElementById('cart').innerHTML = lines.join('') || '<li class="note">Себет бос</li>';
+    document.getElementById('total').textContent = fmt(sum);
+    const kind = form.querySelector('input[name=kind]:checked')?.value;
+    document.getElementById('addr').hidden = kind !== 'delivery';
+    document.getElementById('fa').required = kind === 'delivery';
+    const card = form.querySelector('input[name=pay_method]:checked')?.value === 'card';
+    document.getElementById('paycard').hidden = !card;
+    ['cn', 'ce', 'cv'].forEach(id => document.getElementById(id).required = card);
+    document.getElementById('orderbtn').textContent =
+      (card ? 'Тапсырыс беру және төлеу · ' : 'Тапсырыс беру · ') + fmt(sum);
+  };
+  form.addEventListener('input', sync);
+  form.addEventListener('change', sync);
+  sync();
+}
+</script>
+{% endblock %}

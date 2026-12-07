@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS orders (
   paid_by TEXT,
   cash_received INTEGER,
   card_last4 TEXT,
-  auth_code TEXT
+  auth_code TEXT,
+  track TEXT UNIQUE
 );
 
 -- name/price are copied so old orders keep their price after catalog changes

@@ -73,3 +73,15 @@ details summary{cursor:pointer;font-weight:600;margin-bottom:4px}
 .receipt table{background:none}.receipt td{border:0;padding:1px 0;font-size:14px}.receipt .line{display:flex;justify-content:space-between;gap:12px}
 .receipt .line span:last-child{text-align:right}.receipt .big{font-size:18px;font-weight:800}
 @media print{.receipt{box-shadow:none;max-width:none;margin:0}main{padding:0}}
+.shop{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)}.checkout{position:sticky;top:12px}
+.menu{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
+.dish{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;text-align:center}.dish.picked{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
+.dish .emoji{font-size:34px;line-height:1.2}.dname{font-weight:800}.dprice{color:var(--mut);margin-bottom:8px}
+.stepper{display:grid;grid-template-columns:40px minmax(0,1fr) 40px;gap:6px}.stepper input{text-align:center;padding:6px;min-height:40px}.stepper .btn{min-height:40px;padding:0;font-size:18px}
+.cart{list-style:none;padding:0;margin:0}.cart li{display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px dashed var(--line)}
+.trackbox{max-width:560px;margin:0 auto}.trackbox .line{display:flex;justify-content:space-between;gap:12px;padding:3px 0}.trackbox hr{border:0;border-top:1px dashed var(--line)}.trackbox .big{font-weight:800;font-size:18px}
+.steps{list-style:none;padding:0;margin:16px 0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;counter-reset:s}
+.steps li{counter-increment:s;text-align:center;font-size:14px;color:var(--mut);padding-top:40px;position:relative}
+.steps li::before{content:counter(s);position:absolute;top:0;left:50%;transform:translateX(-50%);width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--line);color:var(--ink);font-weight:800}
+.steps li.done::before{content:"✓";background:var(--ok);color:#fff}.steps li.now{color:var(--ink);font-weight:800}.steps li.now::before{background:var(--acc);color:#1d120a}
+@media(max-width:900px){.checkout{position:static}}

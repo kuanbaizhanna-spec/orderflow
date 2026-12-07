@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Тапсырыс {{ o.id|oid }}{% endblock %}
+{% block head %}{% if o.status not in ('done', 'cancelled') %}<meta http-equiv="refresh" content="20">{% endif %}{% endblock %}
+{% block content %}
+<div class="trackbox">
+  <p class="note" style="margin:0">{{ o.client }}, рахмет! Бұл беттің сілтемесін сақтап қойыңыз — мәртебе өзі жаңарады.</p>
+  <h1>Тапсырыс {{ o.id|oid }}</h1>
+
+  {% if o.status == 'cancelled' %}
+  <div class="panel" style="color:var(--bad);font-weight:800">Тапсырыстан бас тартылды. Сұрақтар болса, кофеханаға хабарласыңыз.</div>
+  {% else %}
+  {% set cur = flow.index(o.status) %}
+  <ol class="steps">
+    {% for s, label in steps %}
+    <li class="{{ 'done' if loop.index0 < cur or o.status == 'done' else 'now' if loop.index0 == cur else '' }}">
+      {% if s == 'ready' and o.kind == 'delivery' and o.courier %}🚚 Жолда{% elif s == 'ready' and o.kind == 'pickup' %}Алып кетуге дайын{% elif s == 'done' and o.kind == 'delivery' %}Жеткізілді{% else %}{{ label }}{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+
+  <div class="panel">
+    <div class="line"><span>{{ {'hall': '🍽 Залда', 'pickup': '🛍 Алып кету', 'delivery': '🚚 Жеткізу'}[o.kind] }}</span><span>{% if o.pickup %}⏱ {{ o.pickup }}{% else %}мүмкіндігінше тез{% endif %}</span></div>
+    {% if o.kind == 'delivery' %}<div class="line"><span>Мекенжай</span><span>{{ o.address }}</span></div>{% endif %}
+    <hr>
+    {% for i in o['items'] %}<div class="line"><span>{{ i.name }} ×{{ i.qty }}</span><span>{{ (i.price * i.qty)|money }}</span></div>{% endfor %}
+    <hr>
+    <div class="line big"><span>Барлығы</span><span>{{ o.total|money }}</span></div>
+    {% if o.paid %}
+    <div class="line"><span class="tag ok">Төленді · {{ methods.get(o.pay_method, '') }}</span><a href="{{ url_for('views.track_receipt', token=o.track) }}">🧾 Чек</a></div>
+    {% elif o.status != 'cancelled' %}
+    <div class="line"><span class="tag no">Алғанда төлейсіз</span><span>қолма-қол немесе карта</span></div>
+    {% endif %}
+  </div>
+  <p><a class="btn g" href="{{ url_for('views.shop') }}">← Жаңа тапсырыс</a></p>
+</div>
+{% endblock %}

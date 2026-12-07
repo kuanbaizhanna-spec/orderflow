@@ -16,10 +16,8 @@ bp = Blueprint("views", __name__)
 STATUSES = [("new", "Жаңа"), ("cooking", "Дайындалуда"), ("ready", "Дайын"), ("done", "Берілді")]
 STATUS_NAMES = dict(STATUSES) | {"cancelled": "Бас тартылды"}
 FLOW = [s for s, _ in STATUSES]
-CHANNELS = ["WhatsApp", "Instagram", "Телефон", "Келіп берді"]
 KINDS = {"hall": "Залда", "pickup": "Алып кету", "delivery": "Жеткізу"}
 PAY_METHODS = {"cash": "Қолма-қол", "card": "Карта"}
-ITEM_ROWS = 8
 
 
 @bp.app_template_filter("money")
@@ -64,7 +62,7 @@ def health():
     return {"status": "ok"}
 
 
-@bp.route("/")
+@bp.route("/board")
 @role_required("operator")
 def board():
     today, hhmm = date.today().isoformat(), datetime.now().strftime("%H:%M")
@@ -102,7 +100,6 @@ def empty_form():
     return {
         "name": "",
         "phone": "",
-        "channel": CHANNELS[0],
         "pickup": "",
         "kind": "pickup",
         "address": "",
@@ -113,9 +110,9 @@ def empty_form():
     }
 
 
-@bp.route("/orders/new", methods=("GET", "POST"))
-@role_required("operator")
-def new_order():
+@bp.route("/", methods=("GET", "POST"))
+def shop():
+    """Public menu and checkout: customers order only through the site."""
     db = get_db()
     products = db.execute("SELECT * FROM products WHERE active = 1 ORDER BY id").fetchall()
     form = empty_form()
@@ -123,19 +120,18 @@ def new_order():
     if request.method == "POST":
         f = request.form
         form.update(
-            name=f.get("name", "").strip(),
+            name=f.get("name", "").strip()[:80],
             phone=f.get("phone", "").strip(),
-            channel=f.get("channel", ""),
             pickup=f.get("pickup", "").strip(),
             kind=f.get("kind", ""),
             address=f.get("address", "").strip()[:200],
             pay_method=f.get("pay_method", ""),
             note=f.get("note", "").strip()[:500],
-            message=f.get("message", ""),
+            message=f.get("message", "")[:1000],
             items=[
                 {"product_id": p, "qty": q}
                 for p, q in zip(f.getlist("product_id"), f.getlist("qty"), strict=False)
-                if p
+                if p and q.strip() not in ("", "0")
             ],
         )
         if f.get("action") == "parse":
@@ -143,30 +139,47 @@ def new_order():
             form.update({k: v for k, v in draft.items() if v})
             by_id = {p["id"]: p for p in products}
             ai = dict(draft, items=[(by_id[i["product_id"]]["name"], i["qty"]) for i in draft["items"]])
-            ai["total"] = sum(by_id[i["product_id"]]["price"] * i["qty"] for i in draft["items"])
             audit("ai_parse", f"items={len(draft['items'])}")
             db.commit()
+        elif not form["phone"]:
+            flash("Телефон нөміріңізді жазыңыз — тапсырыс бойынша хабарласу үшін.")
+        elif form["pay_method"] == "cash":
+            # online the customer either pays by card now or pays on receipt
+            flash("Сайтта қолма-қол төлем жоқ: картамен қазір немесе алғанда төлеңіз.")
         else:
             errors, order_id = save_order(form, {p["id"]: p for p in products})
             if not errors:
-                if form["pay_method"]:
-                    return redirect(url_for("views.receipt", order_id=order_id))
-                flash(f"{oid(order_id)} тапсырысы сақталды. Төлем кейін қабылданады.")
-                return redirect(url_for("views.board"))
+                track = db.execute("SELECT track FROM orders WHERE id = ?", (order_id,)).fetchone()[0]
+                return redirect(url_for("views.track", token=track))
             for e in errors:
                 flash(e)
-    shown = min(max(len(form["items"]) + 2, 3), ITEM_ROWS)  # filled rows + 2 empty, not a wall of blanks
-    rows = (form["items"] + [{"product_id": "", "qty": 1}] * ITEM_ROWS)[:shown]
-    return render_template(
-        "order_form.html",
-        form=form,
-        rows=rows,
-        products=products,
-        channels=CHANNELS,
-        kinds=KINDS,
-        pay_methods=PAY_METHODS,
-        ai=ai,
-    )
+    qty = {int(i["product_id"]): int(i["qty"]) for i in form["items"] if str(i["product_id"]).isdigit()}
+    return render_template("shop.html", form=form, products=products, qty=qty, kinds=KINDS, ai=ai)
+
+
+CUSTOMER_STATUS = [("new", "Қабылданды"), ("cooking", "Дайындалуда"), ("ready", "Дайын"), ("done", "Берілді")]
+
+
+def order_by_token(token):
+    row = get_db().execute("SELECT id FROM orders WHERE track = ?", (token,)).fetchone()
+    if row is None:
+        abort(404)
+    return orders_with_items("o.id = ?", (row["id"],))[0]
+
+
+@bp.route("/t/<token>")
+def track(token):
+    """Customer's order page; the unguessable token is the only key, no login."""
+    o = order_by_token(token)
+    return render_template("track.html", o=o, steps=CUSTOMER_STATUS, flow=FLOW, methods=PAY_METHODS)
+
+
+@bp.route("/t/<token>/receipt")
+def track_receipt(token):
+    o = order_by_token(token)
+    if not o["paid"]:
+        abort(404)
+    return render_template("receipt.html", o=o, methods=PAY_METHODS, nxt=url_for("views.track", token=token))
 
 
 def save_order(form, products):
@@ -193,8 +206,6 @@ def save_order(form, products):
         errors.append("Клиенттің аты немесе телефоны керек.")
     if form["pickup"] and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", form["pickup"]):
         errors.append("Алу уақыты СС:ММ форматында болуы керек.")
-    if form["channel"] not in CHANNELS:
-        errors.append("Арна қате.")
     if form["pay_method"] not in ("", *PAY_METHODS):
         errors.append("Төлем тәсілі қате.")
     if form["kind"] not in KINDS:
@@ -230,18 +241,18 @@ def save_order(form, products):
             (form["name"] or phone, phone or None, now()),
         ).lastrowid
     order_id = db.execute(
-        "INSERT INTO orders (client_id, channel, pickup, paid, total, note, created_at, created_by, kind, address)"
-        " VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO orders (client_id, channel, pickup, paid, total, note, created_at, created_by, kind, address,"
+        " track) VALUES (?, 'Сайт', ?, 0, ?, ?, ?, ?, ?, ?, ?)",
         (
             client_id,
-            form["channel"],
             form["pickup"] or None,
             total,
             form["note"],
             now(),
-            g.user["username"],
+            g.user["username"] if g.user else "сайт",
             form["kind"],
             form["address"] if form["kind"] == "delivery" else "",
+            secrets.token_urlsafe(12),
         ),
     ).lastrowid
     db.executemany(
@@ -336,7 +347,7 @@ def save_payment(order_id, method, total, received, last4, auth):
     get_db().execute(
         "UPDATE orders SET paid = 1, pay_method = ?, paid_at = ?, paid_by = ?, cash_received = ?,"
         " card_last4 = ?, auth_code = ? WHERE id = ?",
-        (method, now(), g.user["username"], received, last4, auth, order_id),
+        (method, now(), g.user["username"] if g.user else "сайт (онлайн)", received, last4, auth, order_id),
     )
     card = f" ****{last4}, код {auth}" if last4 else ""
     audit("payment", f"{oid(order_id)} {money(total)} {PAY_METHODS[method]}{card}")
@@ -526,9 +537,8 @@ def build_report(day):
     t0 = time.perf_counter()
     orders = orders_with_items("o.status = 'done' AND date(o.done_at) = ?", (day,))
     active = orders_with_items("o.status IN ('new', 'cooking', 'ready') AND date(o.created_at) = ?", (day,))
-    products, channels = {}, {c: 0 for c in CHANNELS}
+    products = {}
     for o in orders:
-        channels[o["channel"]] = channels.get(o["channel"], 0) + 1
         for i in o["items"]:
             p = products.setdefault(i["name"], {"qty": 0, "sum": 0})
             p["qty"] += i["qty"]
@@ -545,7 +555,6 @@ def build_report(day):
         "active": len(active),
         "active_sum": sum(o["total"] for o in active),
         "products": sorted(products.items(), key=lambda kv: -kv[1]["sum"]),
-        "channels": channels,
         "kinds": {name: sum(o["kind"] == k for o in orders) for k, name in KINDS.items()},
         "methods": {
             name: sum(o["total"] for o in orders if o["paid"] and o["pay_method"] == k)
@@ -577,7 +586,7 @@ def report_csv():
     day = report_day()
     buf = io.StringIO()
     w = csv.writer(buf, delimiter=";")
-    w.writerow(["ID", "Берілді", "Клиент", "Телефон", "Арна", "Тауарлар", "Сома", "Төлем", "Мәртебе"])
+    w.writerow(["ID", "Берілді", "Клиент", "Телефон", "Тауарлар", "Сома", "Төлем", "Мәртебе"])
     for o in build_report(day)["orders"]:
         w.writerow(
             [
@@ -585,7 +594,6 @@ def report_csv():
                 o["done_at"][11:16],
                 o["client"],
                 o["phone"] or "",
-                o["channel"],
                 ", ".join(f"{i['name']} x{i['qty']}" for i in o["items"]),
                 o["total"],
                 PAY_METHODS.get(o["pay_method"], "Төленді") if o["paid"] else "Жоқ",
@@ -614,7 +622,6 @@ def api_orders():
                     "id",
                     "created_at",
                     "client",
-                    "channel",
                     "kind",
                     "address",
                     "status",

@@ -63,3 +63,9 @@ def test_delivery_russian_and_street_word():
 def test_no_delivery_without_hints():
     r = parse_message("Здравствуйте! Два капучино и чизкейк на 9.30, Марат", CATALOG)
     assert r["kind"] == "" and r["address"] == ""
+
+
+def test_address_case_ending_is_dropped():
+    r = parse_message("2 латте, Абай даңғылы 45-ке жеткізіңіз, Дана", CATALOG)
+    assert r["address"] == "Абай даңғылы 45" and r["name"] == "Дана"
+    assert parse_message("мекенжай: Жібек жолы 33-ке", CATALOG)["address"] == "Жібек жолы 33"

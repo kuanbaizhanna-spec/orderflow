@@ -12,7 +12,7 @@
     <option value="unpaid"{% if pay == 'unpaid' %} selected{% endif %}>Төленбеген</option>
   </select>
   <button class="btn g">Іздеу</button>
-  <a class="btn" href="{{ url_for('views.new_order') }}">+ Жаңа тапсырыс</a>
+  <a class="btn" href="{{ url_for('views.shop') }}" target="_blank" rel="noopener">🛒 Клиент сайты</a>
 </form>
 <div class="board">
 {% for status, name, orders in columns %}
@@ -20,7 +20,7 @@
     <h2>{{ name }}<span>{{ orders|length }}</span></h2>
     {% for o in orders %}
     <article class="o{% if o.late %} late{% endif %}" draggable="true" data-id="{{ o.id }}">
-      <div class="t"><span>{{ o.id|oid }} · {{ o.channel }}</span><span>{% if o.pickup %}алу {{ o.pickup }}{% else %}{{ o.created_at[11:16] }}{% endif %}</span></div>
+      <div class="t"><span>{{ o.id|oid }} · {{ o.created_at[11:16] }}</span><span>{% if o.pickup %}алу {{ o.pickup }}{% else %}{{ o.created_at[11:16] }}{% endif %}</span></div>
       <div class="n">{{ o.client }} <span class="tag kind-{{ o.kind }}">{{ {'hall': '🍽', 'pickup': '🛍', 'delivery': '🚚'}[o.kind] }} {{ kinds[o.kind] }}</span></div>
       {% if o.kind == 'delivery' %}<div class="note">📍 {{ o.address }}{% if o.courier %} · <b>курьер: {{ o.courier }}</b>{% endif %}</div>{% endif %}
       <div class="i">{% for i in o['items'] %}{{ i.name }}{% if i.qty > 1 %} ×{{ i.qty }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</div>

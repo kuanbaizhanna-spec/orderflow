@@ -1,5 +1,7 @@
 from datetime import date
 
+from conftest import csrf
+
 from app.db import get_db
 
 TEST_CARD = {"card_number": "4242 4242 4242 4242", "card_expiry": "12/39", "card_cvv": "123"}
@@ -7,7 +9,7 @@ TEST_CARD = {"card_number": "4242 4242 4242 4242", "card_expiry": "12/39", "card
 
 def paid_order(client, token, order_id, method="cash", **kw):
     """Create an order and pay for it through the payment page, like the operator does."""
-    client.post("/orders/new", data=order_data(token, **kw))
+    client.post("/", data=order_data(token, **kw))
     pay = {"cash": {"received": "100000"}, "card": TEST_CARD}[method]
     client.post(f"/orders/{order_id}/pay", data={"csrf": token, "method": method, **pay})
 
@@ -35,7 +37,7 @@ def test_health(client):
 
 def test_create_order_total_from_catalog(client, app, as_role):
     token = as_role("operator")
-    r = client.post("/orders/new", data=order_data(token, price="1"))  # extra price field is ignored
+    r = client.post("/", data=order_data(token, price="1"))  # extra price field is ignored
     assert r.status_code == 302
     with app.app_context():
         o = get_db().execute("SELECT * FROM orders").fetchone()
@@ -43,13 +45,13 @@ def test_create_order_total_from_catalog(client, app, as_role):
         assert o["status"] == "new" and o["created_by"] == "operator"
         assert get_db().execute("SELECT phone FROM clients").fetchone()[0] == "+77011112233"
         assert get_db().execute("SELECT COUNT(*) FROM audit WHERE action = 'order_create'").fetchone()[0] == 1
-    assert "OF-0001" in client.get("/").get_data(as_text=True)
+    assert "OF-0001" in client.get("/board").get_data(as_text=True)
 
 
 def test_same_phone_reuses_client(client, app, as_role):
     token = as_role("operator")
-    client.post("/orders/new", data=order_data(token))
-    client.post("/orders/new", data=order_data(token, phone="87011112233", name="Айгерім Б."))
+    client.post("/", data=order_data(token))
+    client.post("/", data=order_data(token, phone="87011112233", name="Айгерім Б."))
     with app.app_context():
         assert get_db().execute("SELECT COUNT(*), name FROM clients").fetchone()[:] == (1, "Айгерім Б.")
 
@@ -58,30 +60,32 @@ def test_validation(client, as_role):
     token = as_role("operator")
     cases = [
         ({"product_id": ["", ""]}, "Кемінде бір тауар"),
-        ({"qty": ["0", "1"]}, "1–99"),
+        ({"qty": ["100", "1"]}, "1–99"),
+        ({"qty": ["0", "0"]}, "Кемінде бір тауар"),
         ({"phone": "12345"}, "Телефон форматы"),
-        ({"name": "", "phone": ""}, "аты немесе телефоны"),
+        ({"name": "", "phone": ""}, "Телефон нөміріңізді жазыңыз"),
         ({"pickup": "25:00"}, "СС:ММ"),
         ({"product_id": ["999", ""]}, "Тауар табылмады"),
     ]
     for override, message in cases:
-        html = client.post("/orders/new", data=order_data(token, **override)).get_data(as_text=True)
+        html = client.post("/", data=order_data(token, **override)).get_data(as_text=True)
         assert message in html, override
 
 
-def test_ai_parse_fills_form(client, as_role):
-    token = as_role("operator")
+def test_ai_fills_the_cart(client):
+    token = csrf(client, "/")
     html = client.post(
-        "/orders/new", data={"csrf": token, "action": "parse", "message": "Сәлем, 2 латте, 15:30, Дана"}
+        "/", data={"csrf": token, "action": "parse", "message": "2 латте, Абай даңғылы 45-ке жеткізіңіз, 15:30, Дана"}
     ).get_data(as_text=True)
-    assert "AI мыналарды тапты" in html and "Латте ×2" in html and "2 400 ₸" in html
-    assert 'value="Дана"' in html and 'value="15:30"' in html
-    assert '<option value="1" data-price="1200" selected>' in html
+    assert "Себетке салдық:</b> Латте ×2" in html
+    assert 'value="Дана"' in html and 'value="15:30"' in html and 'value="Абай даңғылы 45"' in html
+    assert 'value="delivery" checked' in html
+    assert 'name="qty" type="number" min="0" max="99" value="2" data-price="1200"' in html
 
 
 def test_status_flow_and_payment(client, app, as_role):
     token = as_role("operator")
-    client.post("/orders/new", data=order_data(token))
+    client.post("/", data=order_data(token))
     for expected in ("cooking", "ready", "done", "done"):
         client.post("/orders/1/move", data={"csrf": token, "dir": "next"})
         with app.app_context():
@@ -95,7 +99,7 @@ def test_status_flow_and_payment(client, app, as_role):
 
 def test_cancel_needs_manager(client, app, as_role):
     token = as_role("operator")
-    client.post("/orders/new", data=order_data(token))
+    client.post("/", data=order_data(token))
     assert client.post("/orders/1/cancel", data={"csrf": token}).status_code == 403
     client.post("/logout", data={"csrf": token})
     token = as_role("manager")
@@ -107,7 +111,7 @@ def test_cancel_needs_manager(client, app, as_role):
 def test_report_counts_only_handed_over_orders(client, as_role):
     token = as_role("manager")
     paid_order(client, token, 1)  # OF-0001, 3200, paid
-    client.post("/orders/new", data=order_data(token, product_id=["8"], qty=["3"]))  # OF-0002, 1800
+    client.post("/", data=order_data(token, product_id=["8"], qty=["3"]))  # OF-0002, 1800
     html = client.get("/reports").get_data(as_text=True)
     assert "<b>0</b><span>берілген" in html and "<b>2</b><span>әлі жұмыста · 5 000 ₸" in html
 
@@ -146,7 +150,7 @@ def test_migration_adds_done_at(tmp_path):
 
 def test_catalog_price_change_keeps_old_orders(client, app, as_role):
     token = as_role("manager")
-    client.post("/orders/new", data=order_data(token))
+    client.post("/", data=order_data(token))
     client.post(
         "/catalog",
         data={"csrf": token, "id": "1", "name": "Латте", "price": "1500", "aliases": "латт latte", "active": "1"},
@@ -161,7 +165,7 @@ def test_catalog_price_change_keeps_old_orders(client, app, as_role):
 
 def test_clients_and_api(client, as_role):
     token = as_role("manager")
-    client.post("/orders/new", data=order_data(token))
+    client.post("/", data=order_data(token))
     assert "Айгерім" in client.get("/clients").get_data(as_text=True)
     assert "OF-0001" in client.get("/clients/1").get_data(as_text=True)
     data = client.get("/api/orders").get_json()
@@ -170,11 +174,11 @@ def test_clients_and_api(client, as_role):
 
 def test_search_and_filter(client, as_role):
     token = as_role("operator")
-    client.post("/orders/new", data=order_data(token))
-    card = "OF-0001 · WhatsApp"
-    assert card in client.get("/?q=айгерім").get_data(as_text=True)
-    assert card not in client.get("/?q=марат").get_data(as_text=True)
-    assert card not in client.get("/?pay=paid").get_data(as_text=True)
+    client.post("/", data=order_data(token))
+    card = 'data-id="1"'
+    assert card in client.get("/board?q=айгерім").get_data(as_text=True)
+    assert card not in client.get("/board?q=марат").get_data(as_text=True)
+    assert card not in client.get("/board?pay=paid").get_data(as_text=True)
 
 
 def test_seed_demo(app):
@@ -187,7 +191,7 @@ def test_seed_demo(app):
 
 def test_drag_and_drop_sets_status(client, app, as_role):
     token = as_role("operator")
-    client.post("/orders/new", data=order_data(token))
+    client.post("/", data=order_data(token))
     assert client.post("/orders/1/move", data={"csrf": token, "status": "ready"}).status_code == 302
     with app.app_context():
         assert get_db().execute("SELECT status FROM orders").fetchone()[0] == "ready"
@@ -197,23 +201,23 @@ def test_drag_and_drop_sets_status(client, app, as_role):
 
 def test_delivery_needs_address(client, app, as_role):
     token = as_role("operator")
-    html = client.post("/orders/new", data=order_data(token, kind="delivery")).get_data(as_text=True)
+    html = client.post("/", data=order_data(token, kind="delivery")).get_data(as_text=True)
     assert "Жеткізу үшін мекенжай керек" in html
-    client.post("/orders/new", data=order_data(token, kind="delivery", address="Абай даңғылы 45"))
-    client.post("/orders/new", data=order_data(token, kind="hall", address="ignored"))
+    client.post("/", data=order_data(token, kind="delivery", address="Абай даңғылы 45"))
+    client.post("/", data=order_data(token, kind="hall", address="ignored"))
     with app.app_context():
         rows = get_db().execute("SELECT kind, address FROM orders ORDER BY id").fetchall()
         assert [tuple(r) for r in rows] == [("delivery", "Абай даңғылы 45"), ("hall", "")]
-    assert "📍 Абай даңғылы 45" in client.get("/").get_data(as_text=True)
+    assert "📍 Абай даңғылы 45" in client.get("/board").get_data(as_text=True)
 
 
 def test_courier_flow(client, app, as_role):
     token = as_role("operator")
-    client.post("/orders/new", data=order_data(token, kind="delivery", address="Төле би 120"))
+    client.post("/", data=order_data(token, kind="delivery", address="Төле би 120"))
     client.post("/logout", data={"csrf": token})
 
     token = as_role("courier")
-    assert client.get("/").status_code == 403  # courier has no board
+    assert client.get("/board").status_code == 403  # courier has no board
     html = client.get("/deliveries").get_data(as_text=True)
     assert "Төле би 120" in html and "Асханада дайындалып жатыр" in html
     client.post("/orders/1/take", data={"csrf": token})  # not ready yet
@@ -237,7 +241,7 @@ def test_courier_flow(client, app, as_role):
 
 def test_courier_cannot_deliver_someone_elses_order(client, app, as_role):
     token = as_role("operator")
-    client.post("/orders/new", data=order_data(token, kind="delivery", address="Төле би 120"))
+    client.post("/", data=order_data(token, kind="delivery", address="Төле би 120"))
     with app.app_context():
         get_db().execute("UPDATE orders SET status = 'ready', courier = 'other'")
         get_db().commit()
@@ -272,7 +276,7 @@ def test_migration_adds_delivery_columns_and_courier_role(tmp_path):
 
 def test_payment_methods_and_cash_change(client, app, as_role):
     token = as_role("operator")
-    client.post("/orders/new", data=order_data(token))  # 3200
+    client.post("/", data=order_data(token))  # 3200
     assert "Төлеуге: <b>3 200 ₸</b>" in client.get("/orders/1/pay").get_data(as_text=True)
     html = client.post("/orders/1/pay", data={"csrf": token, "method": "cash", "received": "3000"}).get_data(
         as_text=True
@@ -286,7 +290,7 @@ def test_payment_methods_and_cash_change(client, app, as_role):
     with app.app_context():
         o = get_db().execute("SELECT * FROM orders").fetchone()
         assert (o["paid"], o["pay_method"], o["paid_by"], o["cash_received"]) == (1, "cash", "operator", 5000)
-    assert "Төленді · Қолма-қол" in client.get("/").get_data(as_text=True)
+    assert "Төленді · Қолма-қол" in client.get("/board").get_data(as_text=True)
     assert "бұрын төленген" in client.get("/orders/1/pay", follow_redirects=True).get_data(as_text=True)
 
 
@@ -305,7 +309,7 @@ def test_only_manager_cancels_payment(client, app, as_role):
 
 def test_courier_cannot_take_money_for_other_orders(client, app, as_role):
     token = as_role("operator")
-    client.post("/orders/new", data=order_data(token, kind="delivery", address="Төле би 120"))
+    client.post("/", data=order_data(token, kind="delivery", address="Төле би 120"))
     client.post("/logout", data={"csrf": token})
     token = as_role("courier")
     assert client.get("/orders/1/pay").status_code == 403
@@ -339,7 +343,7 @@ def test_old_kaspi_payments_become_card(tmp_path):
 
 def test_card_payment_and_receipt(client, app, as_role):
     token = as_role("operator")
-    client.post("/orders/new", data=order_data(token))  # 3200
+    client.post("/", data=order_data(token))  # 3200
     r = client.post("/orders/1/pay", data={"csrf": token, "method": "card", **TEST_CARD}, follow_redirects=True)
     html = r.get_data(as_text=True)
     assert "✓ Төлем қабылданды" in html and "**** **** **** 4242" in html and "МАҚҰЛДАНДЫ" in html
@@ -350,12 +354,12 @@ def test_card_payment_and_receipt(client, app, as_role):
         # the full card number and CVV must not be stored anywhere
         dump = "\n".join(db.iterdump())
         assert "4242424242424242" not in dump and "4242 4242 4242 4242" not in dump and "'123'" not in dump
-    assert "🧾 Чек" in client.get("/").get_data(as_text=True)
+    assert "🧾 Чек" in client.get("/board").get_data(as_text=True)
 
 
 def test_card_errors_and_decline(client, app, as_role):
     token = as_role("operator")
-    client.post("/orders/new", data=order_data(token))
+    client.post("/", data=order_data(token))
     cases = [
         ({"card_number": "1234"}, "16 цифрдан"),
         ({"card_number": "4242 4242 4242 4241"}, "бақылау цифры"),
@@ -374,29 +378,50 @@ def test_card_errors_and_decline(client, app, as_role):
 
 def test_receipt_needs_payment(client, as_role):
     token = as_role("operator")
-    client.post("/orders/new", data=order_data(token))
+    client.post("/", data=order_data(token))
     assert client.get("/orders/1/receipt").status_code == 404
 
 
-def test_new_order_pays_in_the_same_form(client, app, as_role):
-    token = as_role("operator")
+def test_customer_orders_without_login_and_tracks_it(client, app):
+    token = csrf(client, "/")
+    assert "Мәзір" in client.get("/").get_data(as_text=True)
+    r = client.post("/", data=order_data(token))
+    assert r.status_code == 302 and r.headers["Location"].startswith("/t/")
+    link = r.headers["Location"]
+    html = client.get(link).get_data(as_text=True)
+    assert "Тапсырыс OF-0001" in html and 'class="now"' in html and "Алғанда төлейсіз" in html
+    with app.app_context():
+        o = get_db().execute("SELECT created_by, channel, paid FROM orders").fetchone()
+        assert tuple(o) == ("сайт", "Сайт", 0)
+        get_db().execute("UPDATE orders SET status = 'ready'")
+        get_db().commit()
+    assert "Алып кетуге дайын" in client.get(link).get_data(as_text=True)
+    assert client.get("/t/not-a-real-token").status_code == 404
+    assert client.get(link + "/receipt").status_code == 404  # not paid yet
+    assert client.get("/board").status_code == 302  # customers never see the staff board
+
+
+def test_customer_pays_by_card_on_the_site(client, app):
+    token = csrf(client, "/")
     count = lambda: get_db().execute("SELECT COUNT(*) FROM orders").fetchone()[0]  # noqa: E731
-    # no card details / declined card / too little cash: nothing is saved, the operator fixes the form
     for extra, message in [
         ({"pay_method": "card"}, "16 цифрдан"),
         ({"pay_method": "card", **TEST_CARD, "card_number": "4000 0000 0000 0002"}, "қаражат жеткіліксіз"),
-        ({"pay_method": "cash", "received": "1000"}, "кемінде 3 200 ₸"),
+        ({"pay_method": "cash"}, "Сайтта қолма-қол төлем жоқ"),
     ]:
-        html = client.post("/orders/new", data=order_data(token, **extra)).get_data(as_text=True)
+        html = client.post("/", data=order_data(token, **extra)).get_data(as_text=True)
         assert message in html and 'value="Айгерім"' in html, extra
         assert "4000" not in html.split('id="cn"')[1][:200]  # the card number is never echoed back
         with app.app_context():
             assert count() == 0
-    r = client.post("/orders/new", data=order_data(token, pay_method="card", **TEST_CARD), follow_redirects=True)
-    assert "✓ Төлем қабылданды" in r.get_data(as_text=True) and "4242" in r.get_data(as_text=True)
-    r = client.post("/orders/new", data=order_data(token, pay_method="cash", received="5000"), follow_redirects=True)
-    assert "Қайтару</span><span>1 800 ₸" in r.get_data(as_text=True)
+    r = client.post("/", data=order_data(token, pay_method="card", **TEST_CARD))
+    link = r.headers["Location"]
+    assert "Төленді · Карта" in client.get(link).get_data(as_text=True)
+    receipt = client.get(link + "/receipt").get_data(as_text=True)
+    assert "**** **** **** 4242" in receipt and "сайт (онлайн)" in receipt
     with app.app_context():
-        rows = get_db().execute("SELECT paid, pay_method, card_last4 FROM orders ORDER BY id").fetchall()
-        assert [tuple(r) for r in rows] == [(1, "card", "4242"), (1, "cash", None)]
-    assert client.post("/orders/new", data=order_data(token)).headers["Location"] == "/"
+        assert tuple(get_db().execute("SELECT paid, pay_method, card_last4 FROM orders").fetchone()) == (
+            1,
+            "card",
+            "4242",
+        )
