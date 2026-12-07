@@ -198,7 +198,7 @@ def seed_command(demo):
     init_db()
     password = os.environ.get("DEMO_PASSWORD", "orderflow2026")
     if seed_base(password):
-        click.echo(f"Пайдаланушылар: admin / manager / operator, құпиясөз: {password} (өзгертіңіз!)")
+        click.echo(f"Пайдаланушылар: admin / manager / operator / courier, құпиясөз: {password} (өзгертіңіз!)")
         if demo:
             seed_demo()
             click.echo("Демо тапсырыстар қосылды.")
