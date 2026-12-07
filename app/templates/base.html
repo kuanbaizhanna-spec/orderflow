@@ -12,7 +12,7 @@
 <header>
   <a class="logo" href="{{ url_for('views.board' if can('operator') else 'views.deliveries') }}">Order<b>Flow</b></a>
   <nav>
-    {% set links = [('views.board', 'Тақта', 'operator'), ('views.shop', '🛒 Сайт', 'courier'),
+    {% set links = [('views.board', 'Тақта', 'operator'), ('views.shop', '☕ Мәзір', 'courier'),
                     ('views.deliveries', '🚚 Жеткізу', 'courier'),
                     ('views.clients', 'Клиенттер', 'manager'), ('views.report', 'Есеп', 'manager'),
                     ('views.catalog', 'Каталог', 'manager'), ('auth.users', 'Пайдаланушылар', 'admin'),

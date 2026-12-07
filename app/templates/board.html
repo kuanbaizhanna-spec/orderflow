@@ -12,7 +12,7 @@
     <option value="unpaid"{% if pay == 'unpaid' %} selected{% endif %}>Төленбеген</option>
   </select>
   <button class="btn g">Іздеу</button>
-  <a class="btn" href="{{ url_for('views.shop') }}" target="_blank" rel="noopener">🛒 Клиент сайты</a>
+  <a class="btn" href="{{ url_for('views.shop') }}" target="_blank" rel="noopener">☕ Мәзірді ашу</a>
 </form>
 <div class="board">
 {% for status, name, orders in columns %}
