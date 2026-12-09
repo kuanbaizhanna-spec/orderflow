@@ -118,6 +118,22 @@ def shop():
     products = db.execute("SELECT * FROM products WHERE active = 1 ORDER BY id").fetchall()
     form = empty_form()
     ai = None
+    me = client_account()
+    if me:
+        form.update(name=me["name"], phone=me["phone"])
+        last = db.execute(
+            "SELECT address FROM orders WHERE user_id = ? AND kind = 'delivery' ORDER BY id DESC LIMIT 1",
+            (g.user["id"],),
+        ).fetchone()
+        if last:
+            form["address"] = last["address"]
+        repeat = request.args.get("repeat", type=int)
+        if request.method == "GET" and repeat:
+            old = orders_with_items("o.id = ? AND o.user_id = ?", (repeat, g.user["id"]))
+            if old:
+                form.update(kind=old[0]["kind"], address=old[0]["address"] or form["address"])
+                form["items"] = [{"product_id": i["product_id"], "qty": i["qty"]} for i in old[0]["items"]]
+                flash(f"{oid(repeat)} тапсырысы себетке салынды. Тексеріп, «Тапсырыс беру» басыңыз.")
     if request.method == "POST":
         f = request.form
         form.update(
@@ -135,6 +151,8 @@ def shop():
                 if p and q.strip() not in ("", "0")
             ],
         )
+        if me:
+            form["phone"] = me["phone"]  # the account's orders always go to the account's phone
         if f.get("action") == "parse":
             draft = parse_message(form["message"], products)
             form.update({k: v for k, v in draft.items() if v})
@@ -155,7 +173,22 @@ def shop():
             for e in errors:
                 flash(e)
     qty = {int(i["product_id"]): int(i["qty"]) for i in form["items"] if str(i["product_id"]).isdigit()}
-    return render_template("shop.html", form=form, products=products, qty=qty, kinds=KINDS, ai=ai)
+    return render_template("shop.html", form=form, products=products, qty=qty, kinds=KINDS, ai=ai, me=me)
+
+
+def client_account():
+    """The logged-in customer's client row, or None for guests and staff."""
+    if not g.user or g.user["role"] != "client":
+        return None
+    return get_db().execute("SELECT * FROM clients WHERE id = ?", (g.user["client_id"],)).fetchone()
+
+
+@bp.route("/me")
+def my_orders():
+    if not client_account():
+        return redirect(url_for("auth.login", next=request.path))
+    orders = orders_with_items("o.user_id = ?", (g.user["id"],))[::-1]
+    return render_template("me.html", orders=orders, steps=dict(CUSTOMER_STATUS), methods=PAY_METHODS)
 
 
 CUSTOMER_STATUS = [("new", "Қабылданды"), ("cooking", "Дайындалуда"), ("ready", "Дайын"), ("done", "Берілді")]
@@ -254,17 +287,18 @@ def save_order(form, products):
         ).lastrowid
     order_id = db.execute(
         "INSERT INTO orders (client_id, channel, pickup, paid, total, note, created_at, created_by, kind, address,"
-        " track) VALUES (?, 'Сайт', ?, 0, ?, ?, ?, ?, ?, ?, ?)",
+        " track, user_id) VALUES (?, 'Сайт', ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             client_id,
             form["pickup"] or None,
             total,
             form["note"],
             now(),
-            g.user["username"] if g.user else "сайт",
+            g.user["username"] if g.user and g.user["role"] != "client" else "сайт",
             form["kind"],
             form["address"] if form["kind"] == "delivery" else "",
             secrets.token_urlsafe(12),
+            g.user["id"] if g.user and g.user["role"] == "client" else None,
         ),
     ).lastrowid
     db.executemany(
@@ -359,7 +393,15 @@ def save_payment(order_id, method, total, received, last4, auth):
     get_db().execute(
         "UPDATE orders SET paid = 1, pay_method = ?, paid_at = ?, paid_by = ?, cash_received = ?,"
         " card_last4 = ?, auth_code = ? WHERE id = ?",
-        (method, now(), g.user["username"] if g.user else "сайт (онлайн)", received, last4, auth, order_id),
+        (
+            method,
+            now(),
+            g.user["username"] if g.user and g.user["role"] != "client" else "сайт (онлайн)",
+            received,
+            last4,
+            auth,
+            order_id,
+        ),
     )
     card = f" ****{last4}, код {auth}" if last4 else ""
     audit("payment", f"{oid(order_id)} {money(total)} {PAY_METHODS[method]}{card}")

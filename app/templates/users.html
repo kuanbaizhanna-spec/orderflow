@@ -11,7 +11,7 @@
 <form method="post" class="panel f2">
   <input type="hidden" name="csrf" value="{{ csrf_token() }}">
   <div><label for="un">Логин</label><input id="un" name="username" required></div>
-  <div><label for="ur">Рөл</label><select id="ur" name="role">{% for k, v in ROLE_NAMES.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+  <div><label for="ur">Рөл</label><select id="ur" name="role">{% for k, v in ROLE_NAMES.items() if k != 'client' %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
   <div><label for="up">Құпиясөз (кемінде 8 таңба)</label><input id="up" name="password" type="password" minlength="8" autocomplete="new-password" required></div>
   <div style="align-self:end"><button class="btn">Қосу</button></div>
 </form>

@@ -73,6 +73,7 @@ def migrate():
         ("card_last4", "TEXT"),
         ("auth_code", "TEXT"),
         ("track", "TEXT"),
+        ("user_id", "INTEGER"),
     ]:
         if col not in cols:
             db.execute(f"ALTER TABLE orders ADD COLUMN {col} {ddl}")
@@ -82,19 +83,21 @@ def migrate():
     # Kaspi was removed as a method: it was a cashless payment, so it counts as card
     db.execute("UPDATE orders SET pay_method = 'card' WHERE pay_method = 'kaspi'")
     users_sql = db.execute("SELECT sql FROM sqlite_master WHERE name = 'users'").fetchone()
-    if users_sql and "'courier'" not in users_sql[0]:
-        # SQLite cannot change a CHECK constraint in place: rebuild the table with the courier role
+    if users_sql and "'client'" not in users_sql[0]:
+        # SQLite cannot change a CHECK constraint in place: rebuild the table with the new roles
         db.executescript("""
             ALTER TABLE users RENAME TO users_old;
             CREATE TABLE users (
               id INTEGER PRIMARY KEY,
               username TEXT UNIQUE NOT NULL,
               password_hash TEXT NOT NULL,
-              role TEXT NOT NULL CHECK (role IN ('courier', 'operator', 'manager', 'admin')),
+              role TEXT NOT NULL CHECK (role IN ('client', 'courier', 'operator', 'manager', 'admin')),
               failed INTEGER NOT NULL DEFAULT 0,
-              locked_until TEXT
+              locked_until TEXT,
+              client_id INTEGER
             );
-            INSERT INTO users SELECT id, username, password_hash, role, failed, locked_until FROM users_old;
+            INSERT INTO users (id, username, password_hash, role, failed, locked_until)
+              SELECT id, username, password_hash, role, failed, locked_until FROM users_old;
             DROP TABLE users_old;
         """)
     db.commit()

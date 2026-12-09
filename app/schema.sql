@@ -2,9 +2,10 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY,
   username TEXT UNIQUE NOT NULL,
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('courier', 'operator', 'manager', 'admin')),
+  role TEXT NOT NULL CHECK (role IN ('client', 'courier', 'operator', 'manager', 'admin')),
   failed INTEGER NOT NULL DEFAULT 0,
-  locked_until TEXT
+  locked_until TEXT,
+  client_id INTEGER REFERENCES clients(id)
 );
 
 CREATE TABLE IF NOT EXISTS clients (
@@ -44,7 +45,8 @@ CREATE TABLE IF NOT EXISTS orders (
   cash_received INTEGER,
   card_last4 TEXT,
   auth_code TEXT,
-  track TEXT UNIQUE
+  track TEXT UNIQUE,
+  user_id INTEGER REFERENCES users(id)
 );
 
 -- name/price are copied so old orders keep their price after catalog changes

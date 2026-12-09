@@ -2,7 +2,8 @@
 {% block title %}Мәзір және тапсырыс{% endblock %}
 {% block content %}
 <h1>Тапсырыс беру</h1>
-<p class="sub">Мәзірден таңдаңыз немесе тапсырысыңызды сөзбен жазыңыз — себет өзі толады. Алып кету, жеткізу немесе залда.</p>
+<p class="sub">Мәзірден таңдаңыз немесе тапсырысыңызды сөзбен жазыңыз — себет өзі толады. Алып кету, жеткізу немесе залда.
+{% if not me %}<br><a href="{{ url_for('auth.register') }}">Тіркеліңіз</a> — келесі жолы аты, телефоны мен мекенжайы өзі толады, ал тапсырыстар тарихы сақталады.{% endif %}</p>
 <form method="post" class="grid2 shop">
   <input type="hidden" name="csrf" value="{{ csrf_token() }}">
   <div>
@@ -53,7 +54,7 @@
     </div>
     <div class="f2">
       <div><label for="fn">Атыңыз</label><input id="fn" name="name" value="{{ form.name }}" maxlength="80" required autocomplete="name"></div>
-      <div><label for="fp">Телефон</label><input id="fp" name="phone" inputmode="tel" value="{{ form.phone }}" placeholder="+7 7xx xxx xx xx" required autocomplete="tel"></div>
+      <div><label for="fp">Телефон</label><input id="fp" name="phone" inputmode="tel" value="{{ form.phone }}" placeholder="+7 7xx xxx xx xx" required autocomplete="tel"{% if me %} readonly title="Аккаунтыңыздың телефоны"{% endif %}></div>
     </div>
     <label for="ft" id="ftl">Қашан? <span class="note">(бос қалса — мүмкіндігінше тез)</span></label>
     <input id="ft" name="pickup" type="time" value="{{ form.pickup }}">

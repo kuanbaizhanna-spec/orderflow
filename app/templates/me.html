@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Менің тапсырыстарым{% endblock %}
+{% block content %}
+<h1>Менің тапсырыстарым</h1>
+<p class="sub">Аккаунтқа кіріп тұрып берілген тапсырыстар. Ұнаған тапсырысты бір басумен қайталауға болады.</p>
+{% for o in orders %}
+<article class="panel myorder">
+  <div class="line"><b>{{ o.id|oid }}</b><span class="note">{{ o.created_at[:16] }}</span></div>
+  <div class="line">
+    <span>{{ {'hall': '🍽 Залда', 'pickup': '🛍 Алып кету', 'delivery': '🚚 Жеткізу'}[o.kind] }}{% if o.kind == 'delivery' %} · {{ o.address }}{% endif %}</span>
+    <span class="tag {{ 'no' if o.status == 'cancelled' else 'ok' if o.status == 'done' else '' }}">{{ 'Бас тартылды' if o.status == 'cancelled' else steps[o.status] }}</span>
+  </div>
+  <div class="note">{% for i in o['items'] %}{{ i.name }} ×{{ i.qty }}{% if not loop.last %}, {% endif %}{% endfor %}</div>
+  <div class="line" style="margin-top:6px">
+    <b>{{ o.total|money }}</b>
+    <span>{% if o.paid %}<span class="tag ok">Төленді · {{ methods.get(o.pay_method, '') }}</span>{% elif o.status != 'cancelled' %}<span class="tag no">Алғанда төлейсіз</span>{% endif %}</span>
+  </div>
+  <div class="row" style="gap:6px;margin-top:10px">
+    <a class="btn g s" href="{{ url_for('views.track', token=o.track) }}">Бақылау</a>
+    {% if o.paid %}<a class="btn g s" href="{{ url_for('views.track_receipt', token=o.track) }}">🧾 Чек</a>{% endif %}
+    <a class="btn s" href="{{ url_for('views.shop', repeat=o.id) }}">🔁 Қайталау</a>
+  </div>
+</article>
+{% else %}
+<div class="panel empty">Әзірге тапсырыс жоқ. <a href="{{ url_for('views.shop') }}">Мәзірге өту →</a></div>
+{% endfor %}
+{% endblock %}

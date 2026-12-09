@@ -8,7 +8,7 @@
 {% block head %}{% endblock %}
 </head>
 <body>
-{% if g.user %}
+{% if g.user and g.user.role != 'client' %}
 <header>
   <a class="logo" href="{{ url_for('views.board' if can('operator') else 'views.deliveries') }}">Order<b>Flow</b></a>
   <nav>
@@ -30,8 +30,19 @@
 {% elif request.endpoint != 'auth.login' %}
 <header>
   <a class="logo" href="{{ url_for('views.shop') }}">Coffee<b>Boom</b></a>
-  <nav><a href="{{ url_for('views.shop') }}"{% if request.endpoint == 'views.shop' %} aria-current="page"{% endif %}>Мәзір</a></nav>
-  <a class="me" href="{{ url_for('auth.login') }}" style="text-decoration:none">Қызметкерлерге</a>
+  <nav>
+    <a href="{{ url_for('views.shop') }}"{% if request.endpoint == 'views.shop' %} aria-current="page"{% endif %}>Мәзір</a>
+    {% if g.user %}<a href="{{ url_for('views.my_orders') }}"{% if request.endpoint == 'views.my_orders' %} aria-current="page"{% endif %}>Менің тапсырыстарым</a>{% endif %}
+  </nav>
+  {% if g.user %}
+  <form class="me" method="post" action="{{ url_for('auth.logout') }}">
+    <span>👤 {{ g.display_name }}</span>
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <button>Шығу</button>
+  </form>
+  {% else %}
+  <div class="me"><a href="{{ url_for('auth.login') }}">Кіру</a> · <a href="{{ url_for('auth.register') }}">Тіркелу</a></div>
+  {% endif %}
 </header>
 {% endif %}
 <main>
