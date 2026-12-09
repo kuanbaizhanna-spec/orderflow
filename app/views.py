@@ -7,6 +7,7 @@ from datetime import date, datetime
 
 from flask import Blueprint, Response, abort, flash, g, jsonify, redirect, render_template, request, url_for
 
+from .assistant import reply
 from .auth import role_required
 from .db import audit, get_db, now
 from .parser import parse_message
@@ -165,6 +166,17 @@ def order_by_token(token):
     if row is None:
         abort(404)
     return orders_with_items("o.id = ?", (row["id"],))[0]
+
+
+@bp.route("/assistant", methods=("POST",))
+def assistant():
+    """Chat helper on the shop page (no login, CSRF-protected like every form)."""
+    db = get_db()
+    products = db.execute("SELECT * FROM products WHERE active = 1 ORDER BY id").fetchall()
+    answer = reply(request.form.get("message", "")[:500], products, db)
+    audit("assistant", request.form.get("message", "")[:80])
+    db.commit()
+    return jsonify(answer)
 
 
 @bp.route("/t/<token>")

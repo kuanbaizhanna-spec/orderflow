@@ -77,6 +77,75 @@
     <p class="note">Тапсырыс бергеннен кейін оның мәртебесін бақылайтын сілтеме ашылады.</p>
   </div>
 </form>
+
+<button type="button" id="chatbtn" class="chatbtn" aria-expanded="false" aria-controls="chat">💬 Көмекші</button>
+<section id="chat" class="chat" hidden aria-label="Көмекші">
+  <header><b>☕ OrderFlow көмекшісі</b><button type="button" id="chatclose" aria-label="Жабу">✕</button></header>
+  <div id="chatlog" class="chatlog" aria-live="polite"></div>
+  <div class="chips">
+    <button type="button" class="btn g s" data-ask="Мәзір">Мәзір</button>
+    <button type="button" class="btn g s" data-ask="Не ұсынасыз?">Не ұсынасыз?</button>
+    <button type="button" class="btn g s" data-ask="Жеткізу бар ма?">Жеткізу</button>
+    <button type="button" class="btn g s" data-ask="Тапсырысым қайда?">Тапсырысым қайда?</button>
+  </div>
+  <form id="chatform" class="chatform">
+    <input id="chatin" maxlength="500" autocomplete="off" placeholder="Сұрағыңызды жазыңыз..." aria-label="Хабарлама">
+    <button class="btn" aria-label="Жіберу">➤</button>
+  </form>
+</section>
+<script>
+{
+  const chat = document.getElementById('chat'), btn = document.getElementById('chatbtn');
+  const log = document.getElementById('chatlog'), input = document.getElementById('chatin');
+  const shop = document.querySelector('form.shop');
+  const csrf = shop.querySelector('input[name=csrf]').value;
+  const add = (who, text, link) => {
+    const div = document.createElement('div');
+    div.className = 'msg ' + who;
+    div.textContent = text;  // text only: answers are never inserted as HTML
+    if (link) {
+      const a = document.createElement('a');
+      a.href = link; a.textContent = 'Тапсырысты ашу →';
+      div.append(document.createElement('br'), a);
+    }
+    log.append(div);
+    log.scrollTop = log.scrollHeight;
+  };
+  const open = show => {
+    chat.hidden = !show; btn.setAttribute('aria-expanded', show);
+    if (show && !log.children.length) add('bot', 'Сәлеметсіз бе! 😊 Тапсырыс беруге, мәзірді көруге немесе тапсырысыңызды табуға көмектесемін.');
+    if (show) input.focus();
+  };
+  btn.addEventListener('click', () => open(chat.hidden));
+  document.getElementById('chatclose').addEventListener('click', () => open(false));
+  const ask = async text => {
+    if (!text.trim()) return;
+    add('me', text);
+    const body = new FormData();
+    body.append('csrf', csrf); body.append('message', text);
+    try {
+      const r = await fetch('{{ url_for('views.assistant') }}', {method: 'POST', body});
+      const a = await r.json();
+      add('bot', a.text, a.link);
+      if (a.items) {
+        a.items.forEach(i => {
+          const q = shop.querySelector(`.dish input[name=product_id][value="${i.product_id}"]`)?.parentElement.querySelector('input[name=qty]');
+          if (q) q.value = i.qty;
+        });
+        if (a.address) {
+          shop.querySelector('input[name=kind][value=delivery]').checked = true;
+          document.getElementById('fa').value = a.address;
+        }
+        shop.dispatchEvent(new Event('change'));
+      }
+    } catch (e) {
+      add('bot', 'Байланыс үзілді, қайталап көріңіз.');
+    }
+  };
+  document.getElementById('chatform').addEventListener('submit', e => { e.preventDefault(); const t = input.value; input.value = ''; ask(t); });
+  document.querySelectorAll('[data-ask]').forEach(b => b.addEventListener('click', () => ask(b.dataset.ask)));
+}
+</script>
 <script>
 {
   const fmt = n => n.toLocaleString('ru-RU').replace(/ |,/g, ' ') + ' ₸';
